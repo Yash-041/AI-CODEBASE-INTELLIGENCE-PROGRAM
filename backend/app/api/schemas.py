@@ -61,6 +61,8 @@ class BranchesOut(BaseModel):
 
 
 class TreeNode(BaseModel):
+    file_id: uuid.UUID | None = None
+    parse_status: str | None = None
     name: str
     path: str
     type: str  # directory | file
@@ -78,3 +80,90 @@ class TreeOut(BaseModel):
     path: str
     commit_sha: str
     children: list[TreeNode]
+
+
+class SymbolOut(Out):
+    id: uuid.UUID
+    file_id: uuid.UUID
+    parent_id: uuid.UUID | None
+    kind: str
+    name: str
+    qualified_name: str
+    start_line: int
+    end_line: int
+    signature: str
+    docstring: str | None
+    details: dict
+
+
+class SymbolHit(SymbolOut):
+    path: str
+
+
+class SymbolPage(BaseModel):
+    total: int
+    items: list[SymbolHit]
+
+
+class CallOut(Out):
+    callee: str
+    line: int
+
+
+class SymbolDetail(SymbolHit):
+    commit_sha: str
+    # As written in the source; not yet resolved to definitions.
+    calls: list[CallOut]
+
+
+class ImportOut(Out):
+    module: str
+    name: str | None
+    alias: str | None
+    level: int
+    line: int
+
+
+class RouteOut(Out):
+    id: uuid.UUID
+    file_id: uuid.UUID
+    handler_id: uuid.UUID | None
+    framework: str | None
+    method: str
+    prefix: str
+    path: str | None
+    handler: str
+    line: int
+
+
+class RouteHit(RouteOut):
+    file_path: str
+
+
+class RoutePage(BaseModel):
+    total: int
+    items: list[RouteHit]
+
+
+class FileOut(Out):
+    id: uuid.UUID
+    analysis_run_id: uuid.UUID
+    path: str
+    status: str
+    skip_reason: str | None
+    language: str | None
+    size: int
+    line_count: int | None
+    parse_status: str | None
+    parse_error: str | None
+    redactions: int
+
+
+class FileDetail(FileOut):
+    repository_id: uuid.UUID
+    repository: str
+    commit_sha: str
+    content: str | None
+    symbols: list[SymbolOut]
+    imports: list[ImportOut]
+    routes: list[RouteOut]

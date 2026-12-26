@@ -1,3 +1,5 @@
+import type { Route } from './api'
+
 export const count = (n: number) => n.toLocaleString('en')
 
 export function bytes(n: number): string {
@@ -18,3 +20,9 @@ const REASONS: Record<string, string> = {
   not_in_archive: 'missing from archive',
 }
 export const reason = (key: string | null) => (key ? (REASONS[key] ?? key) : '')
+
+export const lineLink = (fileId: string, start: number, end = start) =>
+  `/files/${fileId}#L${start}${end > start ? `-${end}` : ''}`
+
+export const routePath = (route: Route) =>
+  route.path === null ? `${route.prefix} (path is not a literal)` : route.prefix + route.path || '/'

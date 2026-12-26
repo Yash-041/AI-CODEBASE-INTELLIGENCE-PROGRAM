@@ -5,22 +5,19 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import new_session
 from app.errors import AppError, TransientError
-from app.models import ACTIVE_STATUSES, AnalysisRun, File, Repository
+from app.models import ACTIVE_STATUSES, AnalysisRun, Repository
 from app.services.github import GitHubClient
-from app.services.scanner import Manifest, scan
+from app.services.scanner import scan
+from app.services.store import ResultWriter, ScanStopped, discard_results, touch_run
 
 log = logging.getLogger("codeintel.runs")
-
-
-class ScanStopped(Exception):
-    """The run was cancelled, deleted or expired while the worker was busy."""
 
 
 def _now() -> datetime:
@@ -30,7 +27,7 @@ def _now() -> datetime:
 def expire_stale(db: Session, repository_ids: list[uuid.UUID]) -> None:
     """Fail runs whose worker stopped reporting, so they never block a rescan."""
     cutoff = _now() - timedelta(seconds=get_settings().stale_run_seconds)
-    db.execute(
+    expired = db.scalars(
         update(AnalysisRun)
         .where(
             AnalysisRun.repository_id.in_(repository_ids),
@@ -44,9 +41,12 @@ def expire_stale(db: Session, repository_ids: list[uuid.UUID]) -> None:
             "then scan again.",
             completed_at=_now(),
         )
+        .returning(AnalysisRun.id)
         .execution_options(synchronize_session=False)
-    )
+    ).all()
     db.commit()
+    if expired:
+        discard_results(list(expired))
 
 
 def request_cancel(db: Session, run_id: uuid.UUID) -> None:
@@ -97,37 +97,8 @@ class ProgressReporter:
             return
         self.last_stage, self.last_write = stage, now
         with new_session() as db:
-            row = db.execute(
-                update(AnalysisRun)
-                .where(
-                    AnalysisRun.id == self.run_id,
-                    AnalysisRun.status == "scanning",
-                    AnalysisRun.cancel_requested.is_(False),
-                )
-                .values(stage=stage, files_done=done, files_total=total, updated_at=_now())
-            )
+            touch_run(db, self.run_id, stage=stage, files_done=done, files_total=total)
             db.commit()
-        if row.rowcount == 0:
-            raise ScanStopped
-
-
-def _save(run_id: uuid.UUID, manifest: Manifest) -> None:
-    """Store the manifest and mark the run completed in one transaction."""
-    with new_session() as db:
-        run = db.scalar(
-            select(AnalysisRun)
-            .where(AnalysisRun.id == run_id, AnalysisRun.status == "scanning")
-            .with_for_update()
-        )
-        if run is None or run.cancel_requested:
-            raise ScanStopped
-        rows = [{"analysis_run_id": run_id, **vars(entry)} for entry in manifest.entries]
-        if rows:
-            db.execute(insert(File), rows)
-        run.status, run.stage = "completed", None
-        run.summary, run.warnings = manifest.summary, manifest.warnings
-        run.completed_at = run.updated_at = _now()
-        db.commit()
 
 
 def execute_run(run_id: uuid.UUID, github: GitHubClient | None = None) -> None:
@@ -157,12 +128,29 @@ def execute_run(run_id: uuid.UUID, github: GitHubClient | None = None) -> None:
     try:
         with github or GitHubClient() as client:
             progress = ProgressReporter(run_id, settings.scan_timeout_seconds)
-            _save(run_id, scan(client, owner, name, claimed.commit_sha, settings, progress))
+            writer = ResultWriter(run_id)
+            sha = claimed.commit_sha
+            manifest = scan(client, owner, name, sha, settings, progress, writer.add)
+            writer.flush()
+        # Results become visible only here, so readers never see a partial scan.
+        with new_session() as db:
+            touch_run(
+                db,
+                run_id,
+                status="completed",
+                stage=None,
+                summary=manifest.summary,
+                warnings=manifest.warnings,
+                completed_at=_now(),
+            )
+            db.commit()
         log.info("run %s completed", run_id)
-    except (ScanStopped, IntegrityError):
+    except ScanStopped, IntegrityError:
+        discard_results([run_id])
         _update_scanning(run_id, status="cancelled", stage=None, completed_at=_now())
         log.info("run %s stopped", run_id)
     except TransientError as error:
+        discard_results([run_id])
         if claimed.attempts < settings.max_scan_attempts:
             log.warning("run %s hit %s; will retry", run_id, error.code)
             if _update_scanning(run_id, status="queued", stage=None):
@@ -178,6 +166,7 @@ def execute_run(run_id: uuid.UUID, github: GitHubClient | None = None) -> None:
 
 def _fail(run_id: uuid.UUID, code: str, message: str) -> None:
     log.warning("run %s failed: %s", run_id, code)
+    discard_results([run_id])
     _update_scanning(
         run_id, status="failed", stage=None, error_code=code, error_message=message,
         completed_at=_now(),

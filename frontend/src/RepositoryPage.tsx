@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, isActive, type Analysis, type Repository } from './api'
+import { CodeSearch, RouteList } from './CodeFacts'
 import { FileTree } from './FileTree'
 import { bytes, count, reason } from './format'
 
@@ -205,6 +206,14 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
         <div><dt>Read</dt><dd>{count(summary.files_included)}</dd></div>
         <div><dt>Lockfiles</dt><dd>{count(summary.files_metadata)}</dd></div>
         <div><dt>Skipped</dt><dd>{count(summary.files_skipped)}</dd></div>
+        {summary.parser_version && (
+          <>
+            <div><dt>Parsed</dt><dd>{count(summary.files_parsed ?? 0)}</dd></div>
+            <div><dt>Symbols</dt><dd>{count(summary.symbols ?? 0)}</dd></div>
+            <div><dt>Calls</dt><dd>{count(summary.calls ?? 0)}</dd></div>
+            <div><dt>Routes</dt><dd>{count(summary.routes ?? 0)}</dd></div>
+          </>
+        )}
         <div><dt>Source size</dt><dd>{bytes(summary.bytes_included)}</dd></div>
       </dl>
 
@@ -214,12 +223,18 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
         </ul>
       )}
 
+      {!summary.parser_version && (
+        <p className="muted">This scan was made before code parsing existed. Scan again to use it.</p>
+      )}
+      {!!summary.symbols && <CodeSearch key={run.id} runId={run.id} />}
+
       <div className="columns">
         <section className="panel">
           <h2>Files</h2>
           <FileTree key={run.id} runId={run.id} />
         </section>
         <aside>
+          {!!summary.routes && <RouteList runId={run.id} />}
           <section className="panel">
             <h2>Languages</h2>
             <table>
@@ -227,14 +242,16 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
               <tbody>
                 {summary.languages.map((language) => (
                   <tr key={language.name}>
-                    <td>{language.name}{language.parser_planned && ' *'}</td>
+                    <td>{language.name}{language.parser === 'planned' && ' *'}</td>
                     <td>{count(language.files)}</td>
                     <td>{count(language.lines)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p className="muted">* Code parsing is planned for this language.</p>
+            {summary.languages.some((language) => language.parser === 'planned') && (
+              <p className="muted">* Not parsed yet; planned.</p>
+            )}
           </section>
           <section className="panel">
             <h2>Why files were skipped</h2>

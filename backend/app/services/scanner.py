@@ -7,8 +7,10 @@ repository code is never executed.
 
 import gzip
 import hashlib
+import io
 import tarfile
 import tempfile
+import tokenize
 import zlib
 from collections import Counter
 from collections.abc import Callable
@@ -16,14 +18,20 @@ from dataclasses import dataclass, field
 
 from app.config import Settings
 from app.errors import AppError, TransientError
+from app.parsers import PARSER_VERSION, PARSERS, PLANNED
+from app.parsers.model import ParsedFile
 from app.services import rules
 from app.services.github import GitHubClient, TreeEntry
+from app.services.redact import redact
 
-SCANNER_VERSION = "1"
+SCANNER_VERSION = "2"
+FACTS = ("symbols", "imports", "calls", "routes")
 LFS_HEADER = b"version https://git-lfs.github.com/spec/"
 
 # progress(stage, done, total); raises to stop the scan
 Progress = Callable[[str, int, int], None]
+# sink(entry, redacted text, parsed facts); called once per entry, in no particular order
+Sink = Callable[["ManifestEntry", str | None, ParsedFile | None], None]
 
 
 @dataclass
@@ -38,6 +46,9 @@ class ManifestEntry:
     line_count: int | None = None
     blob_sha: str | None = None
     content_hash: str | None = None
+    parse_status: str | None = None
+    parse_error: str | None = None
+    redactions: int = 0
 
     def skip(self, reason: str) -> None:
         self.status, self.skip_reason = "skipped", reason
@@ -96,7 +107,20 @@ def plan(tree: list[TreeEntry], settings: Settings) -> list[ManifestEntry]:
     return sorted([*entries, *ignored.values()], key=lambda e: e.path)
 
 
-def _read_content(entry: ManifestEntry, data: bytes) -> None:
+def _decode(data: bytes, language: str | None) -> str:
+    encoding = "utf-8-sig"
+    if language == "Python":
+        try:
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+        except SyntaxError:
+            pass
+    text = data.decode(encoding, errors="replace").replace("\0", "\ufffd")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _read_content(
+    entry: ManifestEntry, data: bytes, counts: Counter
+) -> tuple[str | None, ParsedFile | None]:
     if data.startswith(LFS_HEADER):
         entry.skip("lfs_pointer")
     elif b"\0" in data[:8192]:
@@ -104,6 +128,18 @@ def _read_content(entry: ManifestEntry, data: bytes) -> None:
     else:
         entry.content_hash = hashlib.sha256(data).hexdigest()
         entry.line_count = len(data.splitlines())
+        # Everything after this line sees only the redacted text.
+        text, entry.redactions = redact(_decode(data, entry.language))
+        parser = PARSERS.get(entry.language or "")
+        if parser is None:
+            return text, None
+        parsed = parser(text)
+        entry.parse_status = "failed" if parsed.error else "parsed"
+        entry.parse_error = parsed.error
+        for kind in FACTS:
+            counts[kind] += len(getattr(parsed, kind))
+        return text, parsed
+    return None, None
 
 
 def _too_large_unpacked() -> AppError:
@@ -111,7 +147,12 @@ def _too_large_unpacked() -> AppError:
 
 
 def _read_archive(
-    archive, wanted: dict[str, ManifestEntry], settings: Settings, progress: Progress
+    archive,
+    wanted: dict[str, ManifestEntry],
+    settings: Settings,
+    progress: Progress,
+    sink: Sink,
+    counts: Counter,
 ) -> None:
     pending = dict(wanted)
     total, unpacked = len(wanted), 0
@@ -119,7 +160,7 @@ def _read_archive(
         # tarfile alone can accept a truncated stream; gzip checks length and checksum.
         with gzip.GzipFile(fileobj=archive) as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
             for count, member in enumerate(tar):
-                if count % 200 == 0:
+                if count % 20 == 0:
                     progress("reading", total - len(pending), total)
                 unpacked += member.size
                 if unpacked > settings.max_unpacked_bytes:
@@ -131,23 +172,32 @@ def _read_archive(
                 entry = pending.pop(path)
                 if member.size > settings.max_file_bytes:
                     entry.skip("too_large")
+                    sink(entry, None, None)
                     continue
                 source = tar.extractfile(member)
-                _read_content(entry, source.read() if source else b"")
+                data = source.read() if source else b""
+                sink(entry, *_read_content(entry, data, counts))
             while chunk := raw.read(1 << 20):
                 unpacked += len(chunk)
                 if unpacked > settings.max_unpacked_bytes:
                     raise _too_large_unpacked()
-    except (tarfile.TarError, EOFError, OSError, zlib.error):
+    except tarfile.TarError, EOFError, OSError, zlib.error:
         raise TransientError(
             502, "archive_corrupt", "The archive received from GitHub was incomplete."
         ) from None
     # .gitattributes "export-ignore" removes files from archives, so be open about the gap.
     for entry in pending.values():
         entry.skip("not_in_archive")
+        sink(entry, None, None)
 
 
-def summarize(entries: list[ManifestEntry]) -> dict:
+def _parser_support(language: str) -> str | None:
+    if language in PARSERS:
+        return "supported"
+    return "planned" if language in PLANNED else None
+
+
+def summarize(entries: list[ManifestEntry], counts: Counter) -> dict:
     by_status: Counter[str] = Counter()
     reasons: Counter[str] = Counter()
     languages: dict[str, dict[str, int]] = {}
@@ -168,9 +218,14 @@ def summarize(entries: list[ManifestEntry]) -> dict:
         "bytes_included": sum(e.size for e in entries if e.status == "included"),
         "skip_reasons": dict(reasons.most_common()),
         "languages": [
-            {"name": name, **stats, "parser_planned": name in rules.PARSER_LANGUAGES}
+            {"name": name, **stats, "parser": _parser_support(name)}
             for name, stats in sorted(languages.items(), key=lambda kv: (-kv[1]["bytes"], kv[0]))
         ],
+        "parser_version": PARSER_VERSION,
+        "files_parsed": sum(e.parse_status == "parsed" for e in entries),
+        "files_failed": sum(e.parse_status == "failed" for e in entries),
+        "redactions": sum(e.redactions for e in entries),
+        **{kind: counts[kind] for kind in FACTS},
         "manifests": [
             e.path for e in entries if e.status == "included" and rules.is_manifest(e.path)
         ],
@@ -187,15 +242,31 @@ def build_warnings(entries: list[ManifestEntry], settings: Settings) -> list[str
         "lfs_pointer": "file(s) stored in Git LFS were not read.",
         "not_in_archive": "file(s) are missing from GitHub's archive and could not be read.",
     }
-    return [f"{counts[reason]} {text}" for reason, text in messages.items() if counts[reason]]
+    result = [f"{counts[reason]} {text}" for reason, text in messages.items() if counts[reason]]
+    if failed := sum(e.parse_status == "failed" for e in entries):
+        result.append(f"{failed} source file(s) could not be parsed. Their text is still shown.")
+    if hidden := sum(e.redactions for e in entries):
+        result.append(f"{hidden} value(s) that look like credentials were hidden in source text.")
+    return result
 
 
 def scan(
-    github: GitHubClient, owner: str, name: str, sha: str, settings: Settings, progress: Progress
+    github: GitHubClient,
+    owner: str,
+    name: str,
+    sha: str,
+    settings: Settings,
+    progress: Progress,
+    sink: Sink,
 ) -> Manifest:
     progress("listing", 0, 0)
     entries = plan(github.get_tree(owner, name, sha), settings)
     wanted = {e.path: e for e in entries if e.status == "included"}
+
+    counts: Counter = Counter()
+    for entry in entries:
+        if entry.status != "included":
+            sink(entry, None, None)
 
     if wanted:
         progress("downloading", 0, len(wanted))
@@ -204,7 +275,7 @@ def scan(
                 owner, name, sha, archive, lambda: progress("downloading", 0, len(wanted))
             )
             archive.seek(0)
-            _read_archive(archive, wanted, settings, progress)
+            _read_archive(archive, wanted, settings, progress, sink, counts)
 
     progress("saving", len(wanted), len(wanted))
-    return Manifest(entries, summarize(entries), build_warnings(entries, settings))
+    return Manifest(entries, summarize(entries, counts), build_warnings(entries, settings))

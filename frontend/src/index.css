@@ -83,3 +83,26 @@ td:not(:first-child), th:not(:first-child) { text-align: right; font-variant-num
 .leaf { padding-left: 24px; }
 .leaf .muted, .tree summary .muted { font-size: 13px; text-align: right; }
 .leaf.skipped .name { color: var(--muted); }
+
+.wide { width: 100%; }
+.warning { color: var(--warn); }
+.facts { list-style: none; margin: 0 0 12px; padding: 0; }
+.facts li { padding: 2px 0; overflow-wrap: anywhere; }
+.facts .muted { font-size: 13px; }
+.facts a[aria-current] { font-weight: 700; text-decoration: underline; }
+.method { font: 600 12px ui-monospace, Consolas, monospace; color: var(--good); }
+
+main:has(.wide-page) { max-width: 1500px; }
+.sticky { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
+@media (max-width: 800px) { .sticky { position: static; max-height: none; } }
+.source {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 0; overflow-x: auto;
+}
+.line { display: flex; width: max-content; min-width: 100%; line-height: 20px; }
+.line a {
+  flex: 0 0 56px; padding-right: 14px; text-align: right; user-select: none;
+  color: var(--muted); font: 13px/20px ui-monospace, Consolas, monospace;
+}
+.line code { white-space: pre; overflow-wrap: normal; line-height: 20px; padding-right: 16px; }
+.line.marked { background: light-dark(#fff3cd, #3a3320); }

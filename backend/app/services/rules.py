@@ -65,9 +65,6 @@ LANGUAGE_BY_EXTENSION = {
     "proto": "Protocol Buffers", "tf": "Terraform",
 }  # fmt: skip
 
-# Languages the parser stage will understand.
-PARSER_LANGUAGES = {"Python", "JavaScript", "TypeScript"}
-
 
 @dataclass(frozen=True)
 class Decision:

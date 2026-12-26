@@ -5,7 +5,7 @@ export interface LanguageStats {
   files: number
   bytes: number
   lines: number
-  parser_planned: boolean
+  parser?: 'supported' | 'planned' | null
 }
 
 export interface Summary {
@@ -17,6 +17,14 @@ export interface Summary {
   skip_reasons: Record<string, number>
   languages: LanguageStats[]
   manifests: string[]
+  // Missing on scans made before the parser existed.
+  parser_version?: string
+  files_parsed?: number
+  files_failed?: number
+  symbols?: number
+  imports?: number
+  calls?: number
+  routes?: number
 }
 
 export interface Analysis {
@@ -45,7 +53,67 @@ export interface Repository {
   requested_ref?: string | null
 }
 
+export interface CodeSymbol {
+  id: string
+  file_id: string
+  parent_id: string | null
+  kind: 'class' | 'function' | 'method'
+  name: string
+  qualified_name: string
+  start_line: number
+  end_line: number
+  signature: string
+  docstring: string | null
+}
+
+export interface SymbolHit extends CodeSymbol {
+  path: string
+}
+
+export interface SymbolDetail extends SymbolHit {
+  calls: { callee: string; line: number }[]
+}
+
+export interface Route {
+  id: string
+  file_id: string
+  handler_id: string | null
+  framework: string | null
+  method: string
+  prefix: string
+  path: string | null
+  handler: string
+  line: number
+}
+
+export interface RouteHit extends Route {
+  file_path: string
+}
+
+export interface FileDetail {
+  id: string
+  analysis_run_id: string
+  repository_id: string
+  repository: string
+  commit_sha: string
+  path: string
+  status: 'included' | 'metadata' | 'skipped'
+  skip_reason: string | null
+  language: string | null
+  size: number
+  line_count: number | null
+  parse_status: 'parsed' | 'failed' | null
+  parse_error: string | null
+  redactions: number
+  content: string | null
+  symbols: CodeSymbol[]
+  imports: { module: string; name: string | null; alias: string | null; level: number; line: number }[]
+  routes: Route[]
+}
+
 export interface TreeNode {
+  file_id: string | null
+  parse_status: 'parsed' | 'failed' | null
   name: string
   path: string
   type: 'directory' | 'file'
@@ -88,6 +156,14 @@ export const api = {
   start: (id: string, ref: string) =>
     request<Analysis>(`/repositories/${id}/analyses`, 'POST', { ref }),
   cancel: (id: string) => request<Analysis>(`/analyses/${id}/cancel`, 'POST'),
+  symbols: (id: string, q: string) =>
+    request<{ total: number; items: SymbolHit[] }>(
+      `/analyses/${id}/symbols?limit=30&q=${encodeURIComponent(q)}`,
+    ),
+  routes: (id: string) =>
+    request<{ total: number; items: RouteHit[] }>(`/analyses/${id}/routes`),
+  file: (id: string) => request<FileDetail>(`/files/${id}`),
+  symbol: (id: string) => request<SymbolDetail>(`/symbols/${id}`),
   tree: (id: string, path: string) =>
     request<{ children: TreeNode[] }>(`/analyses/${id}/tree?path=${encodeURIComponent(path)}`),
 }

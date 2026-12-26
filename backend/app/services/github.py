@@ -56,7 +56,7 @@ class GitHubClient:
         token = get_settings().github_token.get_secret_value()
         self._auth = {"Authorization": f"Bearer {token}"} if token else {}
 
-    def __enter__(self) -> "GitHubClient":
+    def __enter__(self) -> GitHubClient:
         return self
 
     def __exit__(self, *_: object) -> None:

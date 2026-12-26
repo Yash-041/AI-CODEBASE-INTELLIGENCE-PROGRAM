@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type TreeNode } from './api'
 import { bytes, count, reason } from './format'
 
@@ -50,11 +51,18 @@ function Leaf({ node }: { node: TreeNode }) {
     : node.status === 'metadata'
       ? 'lockfile, not read'
       : [node.language, node.line_count !== null && `${count(node.line_count)} lines`]
+          .concat(node.parse_status === 'failed' ? 'could not be parsed' : [])
           .filter(Boolean)
           .join(' · ')
   return (
     <div className={`leaf ${skipped ? 'skipped' : ''}`}>
-      <span className="name">{node.name}{node.type === 'directory' && '/'}</span>
+      <span className="name">
+        {node.status === 'included' && node.file_id ? (
+          <Link to={`/files/${node.file_id}`}>{node.name}</Link>
+        ) : (
+          node.name + (node.type === 'directory' ? '/' : '')
+        )}
+      </span>
       <span className="muted">{detail} · {bytes(node.size)}</span>
     </div>
   )

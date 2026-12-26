@@ -6,7 +6,18 @@ from alembic import command
 from sqlalchemy import func, select
 
 from app.errors import TransientError
-from app.models import AnalysisRun, File, Repository, User, Workspace
+from app.models import (
+    AnalysisRun,
+    CallSite,
+    File,
+    FileContent,
+    Import,
+    Repository,
+    Route,
+    Symbol,
+    User,
+    Workspace,
+)  # fmt: skip
 from app.services.runs import execute_run
 from tests.conftest import SHA
 
@@ -113,7 +124,7 @@ def test_delete_removes_everything_even_mid_scan(api, github, queue, db):
     github.on_archive = lambda: api.delete(path)
     execute_run(queue[1], github.client())
     assert api.get(path).status_code == 404
-    for model in (Repository, AnalysisRun, File):
+    for model in (Repository, AnalysisRun, File, FileContent, Symbol, Import, CallSite, Route):
         assert db.scalar(select(func.count()).select_from(model)) == 0
 
 
@@ -167,6 +178,15 @@ def test_other_workspaces_are_invisible(api, db):
         repository_id=repo.id, ref="main", commit_sha=SHA, scanner_version="1", status="completed"
     )
     db.add(run)
+    db.flush()
+    file = File(analysis_run_id=run.id, path="a.py", status="included", size=1)
+    db.add(file)
+    db.flush()
+    symbol = Symbol(
+        analysis_run_id=run.id, file_id=file.id, kind="function", name="f", qualified_name="f",
+        start_line=1, end_line=1, signature="def f()", details={},
+    )  # fmt: skip
+    db.add(symbol)
     db.commit()
 
     assert api.get("/api/v1/repositories").json() == []
@@ -174,7 +194,9 @@ def test_other_workspaces_are_invisible(api, db):
     for method, url in [
         ("GET", base), ("DELETE", base), ("GET", f"{base}/branches"), ("GET", f"{base}/analyses"),
         ("POST", f"{base}/analyses"), ("GET", analysis), ("GET", f"{analysis}/tree"),
-        ("POST", f"{analysis}/cancel"),
+        ("POST", f"{analysis}/cancel"), ("GET", f"{analysis}/symbols"),
+        ("GET", f"{analysis}/routes"),
+        ("GET", f"/api/v1/files/{file.id}"), ("GET", f"/api/v1/symbols/{symbol.id}"),
     ]:  # fmt: skip
         response = api.request(method, url, json={} if method == "POST" else None)
         assert response.status_code == 404, (method, url)
@@ -185,3 +207,73 @@ def test_refuses_to_run_without_auth_outside_development(api, monkeypatch):
 
     monkeypatch.setattr("app.api.deps.get_settings", lambda: Settings(environment="production"))
     assert code(api.get("/api/v1/repositories")) == "auth_not_configured"
+
+
+SERVICE = b"""from fastapi import APIRouter
+router = APIRouter(prefix="/users")
+
+class UserRepo:
+    def find_user(self, id):
+        return self.db.get(id)
+
+@router.get("/{id}")
+def find(id):
+    return UserRepo().find_user(id)
+"""
+
+
+def test_code_endpoints(api, github, queue):
+    github.files["src/users.py"] = SERVICE
+    run = start(api, connect(api)).json()
+    execute_run(queue[0], github.client())
+    base = f"/api/v1/analyses/{run['id']}"
+
+    found = api.get(f"{base}/symbols", params={"q": "FIND"}).json()
+    assert found["total"] == 2
+    assert [(s["qualified_name"], s["path"]) for s in found["items"]] == [
+        ("find", "src/users.py"),
+        ("UserRepo.find_user", "src/users.py"),
+    ]
+    assert api.get(f"{base}/symbols", params={"q": "f_nd"}).json()["total"] == 0
+    page = api.get(f"{base}/symbols", params={"kind": "method", "limit": 1}).json()
+    assert (page["total"], len(page["items"])) == (1, 1)
+
+    symbol = api.get(f"/api/v1/symbols/{found['items'][0]['id']}").json()
+    assert (symbol["start_line"], symbol["end_line"], symbol["commit_sha"]) == (8, 10, SHA)
+    assert [c["callee"] for c in symbol["calls"]] == ["UserRepo", "UserRepo().find_user"]
+
+    [route] = api.get(f"{base}/routes").json()["items"]
+    assert (route["method"], route["prefix"], route["path"]) == ("GET", "/users", "/{id}")
+    assert route["handler_id"] == symbol["id"]
+
+    file = api.get(f"/api/v1/files/{symbol['file_id']}").json()
+    assert file["content"].encode() == SERVICE
+    assert [s["qualified_name"] for s in file["symbols"]] == [
+        "UserRepo", "UserRepo.find_user", "find",
+    ]  # fmt: skip
+    assert file["symbols"][1]["parent_id"] == file["symbols"][0]["id"]
+    assert (len(file["imports"]), len(file["routes"])) == (1, 1)
+
+    root = api.get(f"{base}/tree").json()["children"]
+    secret = next(c for c in root if c["name"] == ".env")
+    skipped = api.get(f"/api/v1/files/{secret['file_id']}").json()
+    assert (skipped["content"], skipped["skip_reason"]) == (None, "sensitive")
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "failed"])
+def test_unfinished_scans_leave_no_partial_results(api, github, queue, db, monkeypatch, outcome):
+    monkeypatch.setattr("app.services.store.MAX_ROWS", 1)  # write after every file
+    run = start(api, connect(api)).json()
+
+    def interrupt():
+        assert db.scalar(select(func.count()).select_from(File)) > 0
+        db.rollback()
+        if outcome == "cancelled":
+            api.post(f"/api/v1/analyses/{run['id']}/cancel")
+        else:
+            raise RuntimeError
+
+    github.on_archive = interrupt
+    execute_run(queue[0], github.client())
+    assert get_run(api, run)["status"] == outcome
+    assert db.scalar(select(func.count()).select_from(File)) == 0

@@ -10,7 +10,14 @@ from tests.conftest import SHA
 def run(github, **limits):
     settings = Settings(**limits)
     with github.client() as client:
-        return scan(client, "octo", "demo", SHA, settings, lambda *_: None)
+        seen = []
+        manifest = scan(
+            client, "octo", "demo", SHA, settings, lambda *_: None, lambda *args: seen.append(args)
+        )
+    # Every entry reaches the database exactly once, in its final state.
+    assert sorted(e.path for e, _, _ in seen) == [e.path for e in manifest.entries]
+    assert all((text is not None) == (e.status == "included") for e, text, _ in seen)
+    return manifest
 
 
 def by_path(manifest):
@@ -110,3 +117,29 @@ def test_provider_errors(github, response, code):
     with github.client() as client, pytest.raises(AppError) as error:
         client.get_repo("octo", "demo")
     assert error.value.code == code
+
+
+def test_parsing_redaction_and_encodings(github):
+    github.files = {
+        "bad.py": b"def broken(:\n",
+        "keys.py": b"API_KEY = 'abcd1234abcd'\r\ndef f(password='hunter2hunter2'): pass\r\n",
+        "latin.py": b"# -*- coding: latin-1 -*-\ndef caf\xe9(): pass\n",
+        "bom.py": b"\xef\xbb\xbfdef g(): pass\n",
+    }
+    stored = {}
+    with github.client() as client:
+        manifest = scan(
+            client, "octo", "demo", SHA, Settings(), lambda *_: None,
+            lambda entry, text, parsed: stored.update({entry.path: (entry, text, parsed)}),
+        )  # fmt: skip
+    entry, _, parsed = stored["bad.py"]
+    assert entry.parse_status == "failed" and entry.parse_error.startswith("line 1:")
+    entry, text, parsed = stored["keys.py"]
+    assert entry.redactions == 2
+    assert "hunter2" not in text + parsed.symbols[0].signature and "\r" not in text
+    assert parsed.symbols[0].start_line == 2
+    assert stored["latin.py"][2].symbols[0].name == "café"
+    assert stored["bom.py"][2].symbols[0].name == "g"
+    assert (manifest.summary["files_parsed"], manifest.summary["files_failed"]) == (3, 1)
+    assert manifest.summary["symbols"] == 3
+    assert len(manifest.warnings) == 2

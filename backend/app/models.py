@@ -124,3 +124,91 @@ class File(Base):
     line_count: Mapped[int | None]
     blob_sha: Mapped[str | None]
     content_hash: Mapped[str | None]
+    # parsed | failed; empty when no parser supports the language
+    parse_status: Mapped[str | None]
+    parse_error: Mapped[str | None]
+    redactions: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
+class FileContent(Base):
+    """Source text after secret redaction, with line endings normalised to \\n."""
+
+    __tablename__ = "file_contents"
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
+    )
+    content: Mapped[str]
+
+
+class Symbol(Base):
+    __tablename__ = "symbols"
+    __table_args__ = (Index("ix_symbols_run_name", "analysis_run_id", "name"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    analysis_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysis_runs.id", ondelete="CASCADE")
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("symbols.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str]  # class | function | method
+    name: Mapped[str]
+    qualified_name: Mapped[str]  # within the file
+    start_line: Mapped[int]
+    end_line: Mapped[int]
+    signature: Mapped[str]
+    docstring: Mapped[str | None]
+    details: Mapped[dict] = mapped_column(JSONB)
+
+
+class Import(Base):
+    __tablename__ = "imports"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    symbol_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("symbols.id", ondelete="CASCADE"), index=True
+    )
+    module: Mapped[str]
+    name: Mapped[str | None]
+    alias: Mapped[str | None]
+    level: Mapped[int]
+    line: Mapped[int]
+
+
+class CallSite(Base):
+    """A call exactly as written. What it refers to is decided when the graph is built."""
+
+    __tablename__ = "call_sites"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    caller_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("symbols.id", ondelete="CASCADE"), index=True
+    )
+    callee: Mapped[str]
+    line: Mapped[int]
+
+
+class Route(Base):
+    __tablename__ = "routes"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    analysis_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysis_runs.id", ondelete="CASCADE"), index=True
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    handler_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("symbols.id", ondelete="CASCADE"), index=True
+    )
+    framework: Mapped[str | None]  # empty when the router is defined in another file
+    method: Mapped[str]
+    prefix: Mapped[str]
+    path: Mapped[str | None]  # empty when it is not a literal
+    handler: Mapped[str]
+    line: Mapped[int]
