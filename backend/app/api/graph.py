@@ -20,7 +20,15 @@ router = APIRouter(tags=["graph"])
 
 Direction = Literal["incoming", "outgoing", "both"]
 EdgeType = Literal[
-    "DEFINES", "CONTAINS", "IMPORTS", "CALLS", "RENDERS", "USES", "INHERITS", "ROUTES_TO"
+    "DEFINES",
+    "CONTAINS",
+    "IMPORTS",
+    "CALLS",
+    "RENDERS",
+    "USES",
+    "INHERITS",
+    "ROUTES_TO",
+    "REQUESTS",
 ]
 Types = Annotated[list[EdgeType] | None, Query(alias="type")]
 
@@ -29,7 +37,8 @@ def node_out(node: Node, path: str | None) -> NodeOut:
     return NodeOut(**vars(node), path=path)
 
 
-def _visible_node(node_id: uuid.UUID, db: Db, workspace_id: uuid.UUID) -> NodeOut:
+def visible_node(node_id: uuid.UUID, db: Db, workspace_id: uuid.UUID) -> tuple[NodeOut, uuid.UUID]:
+    """The node and the scan it belongs to."""
     row = db.execute(
         select(Node, File.path)
         .outerjoin(File, File.id == Node.file_id)
@@ -43,7 +52,7 @@ def _visible_node(node_id: uuid.UUID, db: Db, workspace_id: uuid.UUID) -> NodeOu
     ).first()
     if row is None:
         raise not_found("Node")
-    return node_out(*row)
+    return node_out(*row), row[0].analysis_run_id
 
 
 def _groups(
@@ -95,7 +104,7 @@ def get_relationships(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Relationships:
-    node = _visible_node(node_id, db, workspace_id)
+    node, _ = visible_node(node_id, db, workspace_id)
     return Relationships(
         node=node,
         incoming=_groups(db, node_id, True, types, limit, offset)
@@ -118,7 +127,7 @@ def get_neighborhood(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> Neighborhood:
     """Nodes within `depth` links, nearest first, and every matching link between them."""
-    start = _visible_node(node_id, db, workspace_id)
+    start, _ = visible_node(node_id, db, workspace_id)
     distance = {node_id: 0}
     frontier, truncated = {node_id}, False
     for level in range(1, depth + 1):

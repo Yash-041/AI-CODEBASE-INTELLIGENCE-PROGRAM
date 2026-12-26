@@ -3,10 +3,12 @@
 Helps developers understand unfamiliar repositories. The code and the relationships extracted from
 it are the evidence; AI only interprets them.
 
-**Status:** Stage 4 done. Connect a public GitHub repository, scan it at a pinned commit, then
+**Status:** Stage 5 done. Connect a public GitHub repository, scan it at a pinned commit, then
 browse its files, search functions, classes, components and types, and follow what calls, imports,
 extends or handles what, each link with its source line, for Python and JavaScript/TypeScript. The
-architecture view and AI come later.
+architecture map shows the applications, layers and outside systems, and opens down to files. The
+execution flows follow a route through its calls, and the impact analyzer shows what a change can
+reach. No AI model is connected yet.
 
 ## Run it
 
@@ -90,7 +92,8 @@ Every skipped file is recorded with a reason. An ignored folder is one entry wit
 ## How calls and imports are linked
 
 `backend/app/graph` builds nodes (files, symbols, routes, outside packages) and typed links between
-them: `DEFINES`, `CONTAINS`, `IMPORTS`, `CALLS`, `RENDERS`, `USES`, `INHERITS` and `ROUTES_TO`.
+them: `DEFINES`, `CONTAINS`, `IMPORTS`, `CALLS`, `RENDERS`, `USES`, `INHERITS`, `ROUTES_TO` and
+`REQUESTS`.
 
 A link is made only when the code says what the target is: a definition in scope, an import followed
 through re-exports, or a variable whose type is written down or that was just created with `new X()`
@@ -104,6 +107,10 @@ or `X()`. A method is never matched by its name alone. Every call ends up in one
 Routes get their full paths, including prefixes from `include_router`, `app.use`, Django's `include`
 and so on. A path is marked incomplete when part of it is only known at run time.
 
+`REQUESTS` links JavaScript to a route of the same repository by comparing URL text, in `fetch`,
+`axios`, `client.get("/x")` and generated clients. It is never certain, and only made when exactly one
+route fits. Requests sent through a wrapper of the project's own, such as `request("/x")`, are missed.
+
 Not linked: callbacks received as parameters, values returned by functions without a stated class,
 methods of interfaces and object types, and constants that hold a function made by another call, such
 as `memo(Page)` or `throttle(save)`.
@@ -114,9 +121,65 @@ as `memo(Page)` or `throttle(save)`.
 | `GET /symbols/{id}/relationships` | the same, for symbols |
 | `GET /nodes/{id}/neighborhood` | everything within `depth` links (at most 5), up to `limit` nodes |
 
+## The architecture map
+
+`backend/app/architecture` works the map out from a completed scan and keeps recent ones in memory.
+
+- **Applications** are folders with a `package.json`, `pyproject.toml`, `requirements.txt` or similar.
+- **Layers** (frontend, backend, data, infrastructure, tests) are decided file by file, strongest
+  signal first: declared routes, stored models, components, imported packages, and last the packages
+  the application lists. Each decision keeps its reason and line. Files without a signal stay
+  unclassified; libraries often do.
+- **Outside systems** such as PostgreSQL come from imported clients, listed dependencies and compose
+  images. The lists of known packages are in `classify.py`.
+- A group shows its 39 most connected members and sums up the rest in one box. Search brings any file
+  onto the map.
+- The page draws it with [ELK](https://github.com/kieler/elkjs) in a web worker: from left to right,
+  with right-angled arrows that go around the boxes. Links in both directions share one arrow, and
+  many boxes without links to each other form a block that shares one arrow per target. The look
+  follows the diagrams of [Archify](https://github.com/tt-a1i/archify); none of its code is used.
+- Boxes can be dragged; **Start view** puts them back.
+- The overview shows the first view of the same map as a still picture, laid out by the same
+  code. The code explorer colours code with [lowlight](https://github.com/wooorm/lowlight), loaded only
+  there; files over 300,000 characters stay plain.
+- Documents, settings and data files are not on the map. Database reads and writes are not told apart.
+
+| Endpoint (under `/api/v1/analyses/{id}`) | Gives |
+|---|---|
+| `GET /architecture` | the boxes and links on screen; repeat `open` to open groups, `focus` for a file |
+| `GET /architecture/details?id=` | why a box is there and its most connected files |
+| `GET /architecture/evidence?source=&target=` | the lines of code behind a link |
+| `GET /architecture/search?q=` | files, definitions and routes by name |
+
+## Impact, flows and the assistant
+
+| Endpoint (under `/api/v1`) | Gives |
+|---|---|
+| `GET /nodes/{id}/impact?depth=` | everything that depends on a file, definition or route, with its distance, the link that leads there and whether that is certain |
+| `GET /analyses/{id}/packages` | outside packages by the number of files that import them |
+| `GET /analyses/{id}/activity` | what a running scan has read so far |
+
+- **Impact** walks the stored links backwards, up to 8 steps. A place is *possible* rather than
+  certain when a weak link leads there, or when a file is imported without knowing which part of it
+  is used. Module-level uses in the same file count too.
+- **Flows** follow calls forwards in the order they are written. Branches and loops are not worked
+  out, and calls that the source does not settle are shown as not followed.
+- **The assistant and the explanations are not AI.** They look names, links and lines up in the scan
+  and fill in sentences. They find code by the words in its names and do not reason about it.
+- The example on the start page is a stored scan of `fastapi/full-stack-fastapi-template` at `7578e89`
+  (`frontend/src/sample.json`).
+
+## Third-party code in the frontend
+
+`frontend/src/vendor` holds copies with their licenses: `DotGrid` and `LatticeLoader` from
+[React Bits](https://reactbits.dev) (MIT with the Commons Clause: fine inside an application, not to
+be sold or passed on as components), and the drawing effect from
+[transitions.dev](https://transitions.dev). Icons are [Lucide](https://lucide.dev) (ISC) and the
+typeface is [Geist](https://vercel.com/font) (OFL).
+
 ## Differences from the blueprint
 
-- Impact analysis will treat dependencies as context, separate from affected callers.
+- Impact analysis treats dependencies as context (**What it relies on**), separate from affected callers.
 - `files` has no `workspace_id` yet; access is checked through its run and repository.
 - The graph uses a general `nodes` table. Unresolved references stay with the calls and imports.
 - Source text is stored per scan after secret redaction. Redaction matches known patterns, so treat

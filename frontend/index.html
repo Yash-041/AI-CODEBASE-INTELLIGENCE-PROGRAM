@@ -1,10 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:," />
+    <meta name="description" content="Maps an unfamiliar GitHub repository and shows what a change would reach." />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
     <title>Codebase Intelligence</title>
+    <script>
+      // Before the first paint, so that a light theme does not start with a dark flash.
+      const theme = localStorage.getItem('codebase-intelligence:theme')
+      if (theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches))
+        document.documentElement.dataset.theme = 'light'
+    </script>
   </head>
   <body>
     <div id="root"></div>

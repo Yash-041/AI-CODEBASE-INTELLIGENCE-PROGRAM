@@ -1,5 +1,6 @@
 """Writes scan results in batches, so a large repository is never held in memory."""
 
+import time
 import uuid
 
 from psycopg.types.json import Jsonb
@@ -13,6 +14,7 @@ from app.services.scanner import ManifestEntry
 
 MAX_ROWS = 5_000
 MAX_BYTES = 8_000_000
+MAX_WAIT = 1.0  # seconds, so that the progress screen has something to show
 
 
 class ScanStopped(Exception):
@@ -67,6 +69,7 @@ class ResultWriter:
         self.rows: dict[type, list[dict]] = {table: [] for table in self.TABLES}
         self.row_count = 0
         self.byte_count = 0
+        self.last_flush = time.monotonic()
 
     def _add(self, table: type, **row) -> None:
         self.rows[table].append(row)
@@ -87,7 +90,8 @@ class ResultWriter:
             self.byte_count += len(content)
         if parsed is not None:
             self._add_facts(file_id, parsed)
-        if self.row_count >= MAX_ROWS or self.byte_count >= MAX_BYTES:
+        waited = time.monotonic() - self.last_flush
+        if self.row_count >= MAX_ROWS or self.byte_count >= MAX_BYTES or waited >= MAX_WAIT:
             self.flush()
 
     def _add_facts(self, file_id: uuid.UUID, parsed: ParsedFile) -> None:

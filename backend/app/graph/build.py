@@ -9,14 +9,17 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.architecture.classify import is_test
 from app.graph.index import Index, SourceFile, Sym, load_index
 from app.graph.modules import External, Package
+from app.graph.requests import RouteMatcher, find_requests
 from app.graph.resolve import Link, Resolver, Unresolved
 from app.graph.routes import RoutePaths
-from app.models import CallSite, Edge, File, Import, Node, Route
+from app.models import CallSite, Edge, File, FileContent, Import, Node, Route
 
-GRAPH_VERSION = "1"
+GRAPH_VERSION = "2"
 MAX_EVIDENCE = 20
+REQUEST_LANGUAGES = ("JavaScript", "TypeScript")
 EDGE_FOR_CALL = {"call": "CALLS", "new": "CALLS", "jsx": "RENDERS", "ref": "USES"}
 
 
@@ -51,6 +54,7 @@ class GraphBuilder:
         self._link_bases(index, resolver)
         self._link_calls(index, resolver)
         self._link_routes(index, resolver)
+        self._link_requests(index)
         self.tick()
         self._write()
         return self._summary()
@@ -171,6 +175,9 @@ class GraphBuilder:
     def _link_routes(self, index: Index, resolver: Resolver) -> None:
         files = {file.id: file for file in index.files.values()}
         paths = RoutePaths(index, resolver)
+        self.route_files: dict[uuid.UUID, SourceFile] = {}
+        self.requestable: list[tuple[uuid.UUID, str, list[str]]] = []
+        self.route_lines: set[tuple[uuid.UUID, int]] = set()
         routes = self.db.scalars(
             select(Route)
             .where(Route.analysis_run_id == self.run_id)
@@ -191,6 +198,40 @@ class GraphBuilder:
             if handler:
                 self._edge(route.id, handler, "ROUTES_TO", confidence, rule, route.line)
             self.routes.append((route.id, handler, json.dumps(full)))
+            self.requestable.append((route.id, route.method, [p["path"] for p in full]))
+            self.route_files[route.id] = file
+            self.route_lines.add((file.id, route.line))
+
+    def _link_requests(self, index: Index) -> None:
+        if not self.requestable:
+            return
+        matcher = RouteMatcher(self.requestable)
+        files = {f.id: f for f in index.files.values() if f.language in REQUEST_LANGUAGES}
+        texts = self.db.execute(
+            select(FileContent.file_id, FileContent.content)
+            .where(FileContent.file_id.in_(files))
+            .execution_options(yield_per=200)
+        )
+        for file_id, text in texts:
+            file = files[file_id]
+            for request in find_requests(text):
+                # Express declares routes with the same words: router.get("/users", list).
+                if (file_id, request.line) in self.route_lines:
+                    continue
+                found = matcher.match(request)
+                if found and self._may_request(file, self.route_files[found.route], found.rule):
+                    source = file.symbol_at(request.line)
+                    self._edge(
+                        source.id if source else file.id, found.route, "REQUESTS",
+                        found.confidence, found.rule, request.line,
+                    )  # fmt: skip
+
+    @staticmethod
+    def _may_request(file: SourceFile, target: SourceFile, rule: str) -> bool:
+        """Tests start small servers of their own, whose URLs mean nothing in other files."""
+        if is_test(target.path):
+            return target is file
+        return rule == "same_url" or not is_test(file.path)
 
     # ---- writing
 

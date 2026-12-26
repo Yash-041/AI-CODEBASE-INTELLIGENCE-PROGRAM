@@ -1,0 +1,494 @@
+{
+ "repository": "fastapi/full-stack-fastapi-template",
+ "commit": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+ "architecture": {
+  "nodes": [
+   {
+    "id": "app:frontend",
+    "parent": null,
+    "kind": "app",
+    "label": "frontend",
+    "path": "frontend",
+    "layer": null,
+    "files": 104,
+    "lines": 10970,
+    "symbols": 520,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": true
+   },
+   {
+    "id": "layer:frontend:frontend",
+    "parent": "app:frontend",
+    "kind": "layer",
+    "label": "Frontend",
+    "path": "frontend",
+    "layer": "frontend",
+    "files": 91,
+    "lines": 9809,
+    "symbols": 503,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:frontend:infrastructure",
+    "parent": "app:frontend",
+    "kind": "layer",
+    "label": "Infrastructure",
+    "path": "frontend",
+    "layer": "infrastructure",
+    "files": 1,
+    "lines": 19,
+    "symbols": 0,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:frontend:tests",
+    "parent": "app:frontend",
+    "kind": "layer",
+    "label": "Tests",
+    "path": "frontend",
+    "layer": "tests",
+    "files": 12,
+    "lines": 1142,
+    "symbols": 17,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "app:backend",
+    "parent": null,
+    "kind": "app",
+    "label": "backend",
+    "path": "backend",
+    "layer": null,
+    "files": 49,
+    "lines": 2783,
+    "symbols": 155,
+    "routes": 23,
+    "confidence": null,
+    "can_open": true,
+    "open": true
+   },
+   {
+    "id": "layer:backend:frontend",
+    "parent": "app:backend",
+    "kind": "layer",
+    "label": "Frontend",
+    "path": "backend",
+    "layer": "frontend",
+    "files": 3,
+    "lines": 3,
+    "symbols": 0,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:backend:backend",
+    "parent": "app:backend",
+    "kind": "layer",
+    "label": "Backend",
+    "path": "backend",
+    "layer": "backend",
+    "files": 15,
+    "lines": 896,
+    "symbols": 45,
+    "routes": 23,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:backend:data",
+    "parent": "app:backend",
+    "kind": "layer",
+    "label": "Data",
+    "path": "backend",
+    "layer": "data",
+    "files": 10,
+    "lines": 617,
+    "symbols": 41,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:backend:infrastructure",
+    "parent": "app:backend",
+    "kind": "layer",
+    "label": "Infrastructure",
+    "path": "backend",
+    "layer": "infrastructure",
+    "files": 1,
+    "lines": 65,
+    "symbols": 0,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:backend:tests",
+    "parent": "app:backend",
+    "kind": "layer",
+    "label": "Tests",
+    "path": "backend",
+    "layer": "tests",
+    "files": 15,
+    "lines": 1165,
+    "symbols": 69,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "layer:backend:other",
+    "parent": "app:backend",
+    "kind": "layer",
+    "label": "Unclassified",
+    "path": "backend",
+    "layer": "other",
+    "files": 5,
+    "lines": 37,
+    "symbols": 0,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "app:packages/react-email",
+    "parent": null,
+    "kind": "app",
+    "label": "packages/react-email",
+    "path": "packages/react-email",
+    "layer": "frontend",
+    "files": 8,
+    "lines": 388,
+    "symbols": 18,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "app:",
+    "parent": null,
+    "kind": "app",
+    "label": "full-stack-fastapi-template",
+    "path": "",
+    "layer": null,
+    "files": 23,
+    "lines": 1352,
+    "symbols": 10,
+    "routes": 0,
+    "confidence": null,
+    "can_open": true,
+    "open": false
+   },
+   {
+    "id": "service:Sentry",
+    "parent": null,
+    "kind": "service",
+    "label": "Sentry",
+    "path": "",
+    "layer": null,
+    "files": 0,
+    "lines": 0,
+    "symbols": 0,
+    "routes": 0,
+    "confidence": null,
+    "can_open": false,
+    "open": false
+   },
+   {
+    "id": "service:PostgreSQL",
+    "parent": null,
+    "kind": "database",
+    "label": "PostgreSQL",
+    "path": "",
+    "layer": null,
+    "files": 0,
+    "lines": 0,
+    "symbols": 0,
+    "routes": 0,
+    "confidence": null,
+    "can_open": false,
+    "open": false
+   }
+  ],
+  "edges": [
+   {
+    "source": "app:",
+    "target": "service:PostgreSQL",
+    "types": {
+     "CONNECTS": 1
+    },
+    "confidence": {
+     "CONNECTS": 0.9
+    }
+   },
+   {
+    "source": "app:backend",
+    "target": "service:PostgreSQL",
+    "types": {
+     "CONNECTS": 1
+    },
+    "confidence": {
+     "CONNECTS": 0.9
+    }
+   },
+   {
+    "source": "layer:backend:backend",
+    "target": "layer:backend:data",
+    "types": {
+     "IMPORTS": 29,
+     "CALLS": 25,
+     "USES": 29
+    },
+    "confidence": {
+     "IMPORTS": 0.95,
+     "CALLS": 0.95,
+     "USES": 0.95
+    }
+   },
+   {
+    "source": "layer:backend:backend",
+    "target": "service:Sentry",
+    "types": {
+     "CONNECTS": 1
+    },
+    "confidence": {
+     "CONNECTS": 0.9
+    }
+   },
+   {
+    "source": "layer:backend:data",
+    "target": "layer:backend:backend",
+    "types": {
+     "IMPORTS": 4,
+     "CALLS": 4
+    },
+    "confidence": {
+     "IMPORTS": 0.95,
+     "CALLS": 0.95
+    }
+   },
+   {
+    "source": "layer:backend:tests",
+    "target": "layer:backend:backend",
+    "types": {
+     "IMPORTS": 13,
+     "CALLS": 9
+    },
+    "confidence": {
+     "IMPORTS": 0.95,
+     "CALLS": 0.95
+    }
+   },
+   {
+    "source": "layer:backend:tests",
+    "target": "layer:backend:data",
+    "types": {
+     "IMPORTS": 22,
+     "USES": 12,
+     "CALLS": 64
+    },
+    "confidence": {
+     "IMPORTS": 0.95,
+     "USES": 0.95,
+     "CALLS": 0.95
+    }
+   },
+   {
+    "source": "layer:frontend:frontend",
+    "target": "layer:backend:backend",
+    "types": {
+     "REQUESTS": 23
+    },
+    "confidence": {
+     "REQUESTS": 0.85
+    }
+   },
+   {
+    "source": "layer:frontend:tests",
+    "target": "layer:frontend:frontend",
+    "types": {
+     "IMPORTS": 2,
+     "CALLS": 1
+    },
+    "confidence": {
+     "IMPORTS": 1.0,
+     "CALLS": 0.95
+    }
+   }
+  ],
+  "layers": {
+   "data": 10,
+   "backend": 15,
+   "frontend": 102,
+   "infrastructure": 19,
+   "other": 11,
+   "tests": 27
+  },
+  "files_on_map": 184,
+  "files_scanned": 236,
+  "focus": null
+ },
+ "impact": {
+  "node": {
+   "id": "288e685b-785e-46e7-9e23-db0f5bca981f",
+   "kind": "function",
+   "name": "authenticate",
+   "file_id": "e45701a8-4909-4bcf-8cca-37d0bb1f6c6c",
+   "path": "backend/app/crud.py",
+   "start_line": 45,
+   "end_line": 60
+  },
+  "nodes": [
+   {
+    "id": "70fd39a9-ca97-4b92-887f-16756735ad6c",
+    "kind": "function",
+    "name": "login_access_token",
+    "file_id": "3e66bae8-8b42-489a-ba7c-2063db63608b",
+    "path": "backend/app/api/routes/login.py",
+    "start_line": 23,
+    "end_line": 42,
+    "distance": 1,
+    "certain": true,
+    "confidence": 0.95,
+    "through": "288e685b-785e-46e7-9e23-db0f5bca981f",
+    "type": "CALLS",
+    "line": 30,
+    "test": false
+   },
+   {
+    "id": "58d8b8dc-d1c2-475f-ba34-d25e06f3bbf0",
+    "kind": "function",
+    "name": "test_authenticate_user",
+    "file_id": "49239e76-7ae0-4018-9df7-8d7b065ecd00",
+    "path": "backend/tests/crud/test_user.py",
+    "start_line": 20,
+    "end_line": 27,
+    "distance": 1,
+    "certain": true,
+    "confidence": 0.95,
+    "through": "288e685b-785e-46e7-9e23-db0f5bca981f",
+    "type": "CALLS",
+    "line": 25,
+    "test": true
+   },
+   {
+    "id": "8f07ab8e-1838-401b-bf10-16e4c9d64f3a",
+    "kind": "function",
+    "name": "test_not_authenticate_user",
+    "file_id": "49239e76-7ae0-4018-9df7-8d7b065ecd00",
+    "path": "backend/tests/crud/test_user.py",
+    "start_line": 30,
+    "end_line": 34,
+    "distance": 1,
+    "certain": true,
+    "confidence": 0.95,
+    "through": "288e685b-785e-46e7-9e23-db0f5bca981f",
+    "type": "CALLS",
+    "line": 33,
+    "test": true
+   },
+   {
+    "id": "9c6419b3-0543-4a83-8a51-c6f2b22e41da",
+    "kind": "function",
+    "name": "test_authenticate_user_with_bcrypt_upgrades_to_argon2",
+    "file_id": "49239e76-7ae0-4018-9df7-8d7b065ecd00",
+    "path": "backend/tests/crud/test_user.py",
+    "start_line": 96,
+    "end_line": 130,
+    "distance": 1,
+    "certain": true,
+    "confidence": 0.95,
+    "through": "288e685b-785e-46e7-9e23-db0f5bca981f",
+    "type": "CALLS",
+    "line": 116,
+    "test": true
+   },
+   {
+    "id": "87d6349f-f5e1-45ec-9a15-307ec70068e6",
+    "kind": "route",
+    "name": "POST /api/v1/login/access-token",
+    "file_id": "3e66bae8-8b42-489a-ba7c-2063db63608b",
+    "path": "backend/app/api/routes/login.py",
+    "start_line": 23,
+    "end_line": 23,
+    "distance": 2,
+    "certain": true,
+    "confidence": 0.95,
+    "through": "70fd39a9-ca97-4b92-887f-16756735ad6c",
+    "type": "ROUTES_TO",
+    "line": 23,
+    "test": false
+   },
+   {
+    "id": "b8533724-4825-47e8-9605-129728c73af1",
+    "kind": "method",
+    "name": "LoginService.loginAccessToken",
+    "file_id": "9526e128-9957-48e4-946a-fe4cc70fd02b",
+    "path": "frontend/src/client/sdk.gen.ts",
+    "start_line": 27,
+    "end_line": 38,
+    "distance": 3,
+    "certain": true,
+    "confidence": 0.85,
+    "through": "87d6349f-f5e1-45ec-9a15-307ec70068e6",
+    "type": "REQUESTS",
+    "line": 31,
+    "test": false
+   },
+   {
+    "id": "bf64fbe3-3c34-4f8b-8099-38539dff66ac",
+    "kind": "function",
+    "name": "useAuth.login",
+    "file_id": "146aa1b9-c320-42b4-8811-3cf7fb24d04c",
+    "path": "frontend/src/hooks/useAuth.ts",
+    "start_line": 41,
+    "end_line": 46,
+    "distance": 4,
+    "certain": true,
+    "confidence": 0.85,
+    "through": "b8533724-4825-47e8-9605-129728c73af1",
+    "type": "CALLS",
+    "line": 42,
+    "test": false
+   },
+   {
+    "id": "b8ff07dc-6ed5-4aec-9a07-a8d2e9bc08a3",
+    "kind": "function",
+    "name": "useAuth",
+    "file_id": "146aa1b9-c320-42b4-8811-3cf7fb24d04c",
+    "path": "frontend/src/hooks/useAuth.ts",
+    "start_line": 18,
+    "end_line": 67,
+    "distance": 5,
+    "certain": true,
+    "confidence": 0.85,
+    "through": "bf64fbe3-3c34-4f8b-8099-38539dff66ac",
+    "type": "USES",
+    "line": 49,
+    "test": false
+   }
+  ],
+  "truncated": false,
+  "unlinked_total": 0,
+  "unlinked": []
+ }
+}

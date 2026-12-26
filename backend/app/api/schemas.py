@@ -228,3 +228,141 @@ class FileDetail(FileOut):
     imports: list[ImportOut]
     exports: list[ExportOut]
     routes: list[RouteOut]
+
+
+class ArchitectureNode(BaseModel):
+    id: str
+    parent: str | None  # the open group around it
+    kind: str  # group | app | layer | folder | file | rest | database | queue | service
+    label: str
+    path: str
+    layer: str | None  # empty when mixed
+    files: int
+    lines: int
+    symbols: int
+    routes: int
+    confidence: float | None  # how sure the layer is; files only
+    can_open: bool
+    open: bool
+
+
+class ArchitectureEdge(BaseModel):
+    source: str  # depends on target
+    target: str
+    types: dict[str, int]
+    confidence: dict[str, float]  # the best of each type
+
+
+class ArchitectureOut(BaseModel):
+    nodes: list[ArchitectureNode]  # parents before children
+    edges: list[ArchitectureEdge]
+    layers: dict[str, int]  # files in each
+    files_on_map: int
+    files_scanned: int
+    focus: str | None
+
+
+class SignalOut(BaseModel):
+    layer: str | None
+    rule: str
+    files: int
+    # One example
+    file_id: uuid.UUID
+    path: str
+    line: int | None
+    detail: str
+
+
+class FileSummary(BaseModel):
+    file_id: uuid.UUID
+    path: str
+    symbols: int
+    links: int
+
+
+class ArchitectureDetails(BaseModel):
+    id: str
+    languages: dict[str, int]
+    unclassified: int
+    signals: list[SignalOut]
+    key_files: list[FileSummary]
+    manifests: list[FileSummary]
+
+
+class EvidenceItem(BaseModel):
+    type: str
+    rule: str
+    confidence: float
+    file_id: uuid.UUID
+    path: str
+    line: int
+    source: str
+    target: str
+    target_file_id: uuid.UUID | None
+    target_line: int | None
+
+
+class EvidencePage(BaseModel):
+    total: int
+    items: list[EvidenceItem]
+
+
+class SearchHit(BaseModel):
+    id: uuid.UUID  # the file, symbol or route itself
+    layer: str
+    name: str
+    kind: str
+    file_id: uuid.UUID
+    line: int | None
+    path: str
+
+
+class ImpactNode(NodeOut):
+    distance: int  # links between it and the change
+    certain: bool
+    confidence: float  # of the weakest link on the way
+    through: uuid.UUID  # the next node toward the change
+    type: str  # how it depends on that node
+    line: int
+    test: bool
+
+
+class UnlinkedCall(BaseModel):
+    file_id: uuid.UUID
+    path: str
+    line: int
+    callee: str
+
+
+class ImpactOut(BaseModel):
+    node: NodeOut
+    nodes: list[ImpactNode]
+    truncated: bool
+    unlinked_total: int
+    unlinked: list[UnlinkedCall]
+
+
+class PackageOut(BaseModel):
+    name: str
+    files: int
+    framework: str | None  # its usual name, when it is one
+
+
+class ActivityLanguage(BaseModel):
+    name: str
+    files: int
+
+
+class ActivityFile(BaseModel):
+    path: str
+    language: str | None
+    lines: int | None
+    symbols: int
+
+
+class ActivityOut(BaseModel):
+    languages: list[ActivityLanguage]
+    symbols: int
+    routes: int
+    links: int
+    recent: list[ActivityFile]

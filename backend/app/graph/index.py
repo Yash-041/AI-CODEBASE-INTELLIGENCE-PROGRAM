@@ -91,6 +91,11 @@ class SourceFile:
     # (scope or None, local name) -> import
     bindings: dict[tuple[uuid.UUID | None, str], ImportFact] = field(default_factory=dict)
 
+    def symbol_at(self, line: int) -> Sym | None:
+        """The innermost definition around a line."""
+        around = [s for s in self.symbols if s.line <= line <= s.end_line]
+        return min(around, key=lambda s: s.end_line - s.line, default=None)
+
     @property
     def directory(self) -> str:
         return self.path.rpartition("/")[0]

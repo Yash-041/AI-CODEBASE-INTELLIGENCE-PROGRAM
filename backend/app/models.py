@@ -276,7 +276,7 @@ class Edge(Base):
     target_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("nodes.id", ondelete="CASCADE"), index=True
     )
-    # DEFINES | CONTAINS | IMPORTS | CALLS | RENDERS | USES | INHERITS | ROUTES_TO
+    # DEFINES | CONTAINS | IMPORTS | CALLS | RENDERS | USES | INHERITS | ROUTES_TO | REQUESTS
     type: Mapped[str]
     confidence: Mapped[float]
     occurrences: Mapped[int]

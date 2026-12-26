@@ -48,7 +48,7 @@ def join(*parts: str) -> str:
     return "" if path == "." else path
 
 
-def _read_json(text: str) -> dict:
+def read_json(text: str) -> dict:
     """JSON with comments and trailing commas, as tsconfig files allow."""
     clean = TRAILING_COMMA.sub("", JSON_NOISE.sub(lambda m: m[1] or "", text))
     try:
@@ -155,7 +155,7 @@ class ModuleFinder:
         self.workspaces: dict[str, tuple[str, dict]] = {}  # package name -> folder, manifest
         for path, text in sorted(configs.items()):
             folder, _, name = path.rpartition("/")
-            data = _read_json(text)
+            data = read_json(text)
             if name == "package.json":
                 if isinstance(package := data.get("name"), str) and package:
                     self.workspaces.setdefault(package, (folder, data))

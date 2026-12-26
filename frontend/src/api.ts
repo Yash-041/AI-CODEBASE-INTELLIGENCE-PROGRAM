@@ -143,6 +143,115 @@ export interface RouteHit extends Route {
   file_path: string
 }
 
+export type Layer = 'frontend' | 'backend' | 'data' | 'infrastructure' | 'tests' | 'other'
+
+export interface MapNode {
+  id: string
+  parent: string | null
+  kind: 'group' | 'app' | 'outside' | 'layer' | 'folder' | 'file' | 'rest' | 'database' | 'queue' | 'service'
+  label: string
+  path: string
+  layer: Layer | null
+  files: number
+  lines: number
+  symbols: number
+  routes: number
+  confidence: number | null
+  can_open: boolean
+  open: boolean
+}
+
+export interface MapEdge {
+  source: string // depends on target
+  target: string
+  types: Record<string, number>
+  confidence: Record<string, number>
+}
+
+export interface Architecture {
+  nodes: MapNode[] // parents before children
+  edges: MapEdge[]
+  layers: Partial<Record<Layer, number>>
+  files_on_map: number
+  files_scanned: number
+  focus: string | null
+}
+
+export interface MapDetails {
+  id: string
+  languages: Record<string, number>
+  unclassified: number
+  signals: {
+    layer: Layer | null
+    rule: string
+    files: number
+    file_id: string
+    path: string
+    line: number | null
+    detail: string
+  }[]
+  key_files: { file_id: string; path: string; symbols: number; links: number }[]
+  manifests: { file_id: string; path: string }[]
+}
+
+export interface Evidence {
+  total: number
+  items: {
+    type: string
+    rule: string
+    confidence: number
+    file_id: string
+    path: string
+    line: number
+    source: string
+    target: string
+    target_file_id: string | null
+    target_line: number | null
+  }[]
+}
+
+export interface SearchHit {
+  id: string // of the file, definition or route itself
+  layer: Layer
+  name: string
+  kind: string
+  file_id: string
+  line: number | null
+  path: string
+}
+
+export interface ImpactNode extends GraphNode {
+  distance: number // links between it and the change
+  certain: boolean
+  confidence: number // of the weakest link on the way
+  through: string // the next node toward the change
+  type: string
+  line: number
+  test: boolean
+}
+
+export interface Impact {
+  node: GraphNode
+  nodes: ImpactNode[] // nearest first
+  truncated: boolean
+  unlinked_total: number
+  unlinked: { file_id: string; path: string; line: number; callee: string }[]
+}
+
+export interface Package {
+  name: string
+  files: number
+  framework: string | null
+}
+
+export interface Activity {
+  languages: { name: string; files: number }[]
+  symbols: number
+  routes: number
+  links: number
+  recent: { path: string; language: string | null; lines: number | null; symbols: number }[]
+}
+
 export interface FileDetail {
   id: string
   analysis_run_id: string
@@ -199,7 +308,16 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   return data as T
 }
 
+function query(values: Record<string, string | string[] | null | undefined>): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(values))
+    for (const item of [value].flat()) if (item != null) params.append(key, item)
+  return params.size ? `?${params}` : ''
+}
+
 const DEPENDENTS_LIMIT = 100
+const IMPACT_LIMIT = 400
+export const PACKAGES_LIMIT = 200
 
 export const api = {
   repositories: () => request<Repository[]>('/repositories'),
@@ -212,18 +330,38 @@ export const api = {
   start: (id: string, ref: string) =>
     request<Analysis>(`/repositories/${id}/analyses`, 'POST', { ref }),
   cancel: (id: string) => request<Analysis>(`/analyses/${id}/cancel`, 'POST'),
-  symbols: (id: string, q: string) =>
+  symbols: (id: string, q: string, limit = 30) =>
     request<{ total: number; items: SymbolHit[] }>(
-      `/analyses/${id}/symbols?limit=30&q=${encodeURIComponent(q)}`,
+      `/analyses/${id}/symbols?limit=${limit}&q=${encodeURIComponent(q)}`,
     ),
   routes: (id: string) =>
     request<{ total: number; items: RouteHit[] }>(`/analyses/${id}/routes`),
   file: (id: string) => request<FileDetail>(`/files/${id}`),
   symbol: (id: string) => request<SymbolDetail>(`/symbols/${id}`),
   dependents: (id: string) =>
-    request<{ incoming: RelationshipGroup[] }>(
+    request<{ node: GraphNode; incoming: RelationshipGroup[] }>(
       `/nodes/${id}/relationships?direction=incoming&limit=${DEPENDENTS_LIMIT}`,
     ),
+  outgoing: (id: string) =>
+    request<{ node: GraphNode; outgoing: RelationshipGroup[] }>(
+      `/nodes/${id}/relationships?direction=outgoing&limit=${DEPENDENTS_LIMIT}`,
+    ),
+  impact: (id: string, depth: number) =>
+    request<Impact>(`/nodes/${id}/impact?depth=${depth}&limit=${IMPACT_LIMIT}`),
+  packages: (id: string) =>
+    request<Package[]>(`/analyses/${id}/packages?limit=${PACKAGES_LIMIT}`),
+  activity: (id: string) => request<Activity>(`/analyses/${id}/activity`),
+  // Without `open`, the server chooses what to show first.
+  architecture: (id: string, open: string[] | null, focus: string | null) =>
+    request<Architecture>(
+      `/analyses/${id}/architecture${query({ open: open?.length === 0 ? [''] : open, focus })}`,
+    ),
+  mapDetails: (id: string, box: string, focus: string | null) =>
+    request<MapDetails>(`/analyses/${id}/architecture/details${query({ id: box, focus })}`),
+  mapEvidence: (id: string, source: string, target: string, focus: string | null) =>
+    request<Evidence>(`/analyses/${id}/architecture/evidence${query({ source, target, focus })}`),
+  mapSearch: (id: string, q: string) =>
+    request<SearchHit[]>(`/analyses/${id}/architecture/search${query({ q })}`),
   tree: (id: string, path: string) =>
     request<{ children: TreeNode[] }>(`/analyses/${id}/tree?path=${encodeURIComponent(path)}`),
 }

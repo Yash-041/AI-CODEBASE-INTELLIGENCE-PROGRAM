@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
-from app.graph.modules import _read_json
+from app.graph.modules import read_json
 from app.models import CallSite, Edge, Import, Node, Route
 from app.services.runs import execute_run
 from tests.test_api import connect, get_run, start
@@ -330,8 +330,8 @@ def test_cycles_end(build, db):
 
 def test_tolerant_json():
     text = '{"a": "x // not a comment", /* c */ "b": [1, 2,], }'
-    assert _read_json(text) == {"a": "x // not a comment", "b": [1, 2]}
-    assert _read_json("nope") == {}
+    assert read_json(text) == {"a": "x // not a comment", "b": [1, 2]}
+    assert read_json("nope") == {}
 
 
 def test_graph_endpoints(build, db, api):
@@ -457,3 +457,145 @@ def test_static_methods_and_fields(build, db):
         (2, "Log.write"): 4, (3, "Log.write"): 5,
         (9, "Log.error"): 2, (10, "Log.error"): 3, (12, "Log.error"): 3,
     }  # fmt: skip
+
+
+def test_requests_to_routes(build, db):
+    build(
+        files={
+            "api/main.py": """
+                from fastapi import FastAPI, APIRouter
+                app = FastAPI()
+                router = APIRouter(prefix="/users")
+                @router.get("/")
+                def list_users(): ...
+                @router.post("/")
+                def add_user(): ...
+                @router.get("/{user_id}")
+                def get_user(user_id): ...
+                app.include_router(router, prefix="/api/v1")
+            """,
+            "web/client.ts": """
+                export const list = () => fetch("/api/v1/users?page=1")
+                export const add = () => fetch(`${BASE}/api/v1/users`, { method: "POST" })
+                export function one(id) { return api.get<User>(`/users/${id}`) }
+                export const both = [{ method: "POST", url: "/api/v1/users/" }, { url: "/none" }]
+                cache.get("users"); api.get(`/${id}`); api.delete("/users")
+                const gen = (o) => (o.client ?? client).get<A, B, C>({ url: "/api/v1/users" })
+                export type T = { body?: never; url: "/api/v1/users/{user_id}" }
+            """,
+            "web/client.test.ts": """
+                const server = express()
+                server.get("/ping", () => 1)
+                fetch("/ping"); api.get("/users/3"); api.post("/users")
+            """,
+            "web/ping.ts": 'fetch("/ping")',
+        }
+    )
+    assert links(db, "REQUESTS") == {
+        ("list", "REQUESTS", "GET /api/v1/users/"): ("same_url", 1, 0.85),
+        ("add", "REQUESTS", "POST /api/v1/users/"): ("same_url", 2, 0.75),
+        ("one", "REQUESTS", "GET /api/v1/users/{user_id}"): ("url_ending", 3, 0.6),
+        ("web/client.ts", "REQUESTS", "POST /api/v1/users/"): ("same_url", 4, 0.85),
+        ("gen", "REQUESTS", "GET /api/v1/users/"): ("same_url", 6, 0.85),
+        ("web/client.test.ts", "REQUESTS", "GET /ping"): ("same_url", 3, 0.85),
+    }
+
+
+def test_impact(build, db, api):
+    build(
+        files={
+            "shop/__init__.py": "",
+            "shop/price.py": """
+                class Price:
+                    def total(self): ...
+                def tax(): ...
+            """,
+            "shop/cart.py": """
+                from shop.price import Price
+                def checkout():
+                    Price().total()
+                def guess(thing):
+                    thing.total()
+            """,
+            "shop/auth.py": """
+                from fastapi import Depends
+                def current(): ...
+                User = Depends(current)
+            """,
+            "shop/api.py": """
+                from fastapi import FastAPI
+                from shop.auth import User
+                from shop.cart import checkout
+                app = FastAPI()
+                @app.post("/pay")
+                def pay():
+                    checkout()
+            """,
+            "tests/test_cart.py": """
+                from shop.cart import checkout
+                def test_checkout():
+                    checkout()
+            """,
+        }
+    )
+    ids = dict(db.execute(select(Node.name, Node.id)).all())
+
+    def impact(name, **params):
+        data = api.get(f"/api/v1/nodes/{ids[name]}/impact", params=params).json()
+        return data, {n["name"]: n for n in data["nodes"]}
+
+    # Changing a class changes its methods.
+    data, found = impact("Price")
+    assert {n: v["distance"] for n, v in found.items()} == {
+        "checkout": 1,
+        "pay": 2,
+        "test_checkout": 2,
+        "POST /pay": 3,
+    }
+    assert found["checkout"]["through"] == str(ids["Price"])
+    assert found["pay"]["through"] == str(ids["checkout"])
+    assert (found["test_checkout"]["test"], found["pay"]["test"]) == (True, False)
+    assert found["pay"]["certain"]
+
+    _, found = impact("shop/price.py")
+    assert (found["shop/cart.py"]["distance"], found["shop/cart.py"]["certain"]) == (1, True)
+    # A file that imports an importing file may not use the changed part.
+    assert (found["shop/api.py"]["distance"], found["shop/api.py"]["certain"]) == (2, False)
+
+    # Its own file passes it on, and the files that import that file may use the result.
+    _, found = impact("current")
+    assert {n: (v["distance"], v["certain"], v["type"]) for n, v in found.items()} == {
+        "shop/auth.py": (1, True, "USES"),
+        "shop/api.py": (2, False, "IMPORTS"),
+    }
+
+    data, _ = impact("Price.total")
+    assert data["unlinked_total"] == 1
+    assert (data["unlinked"][0]["callee"], data["unlinked"][0]["line"]) == ("thing.total", 5)
+
+    data, found = impact("Price", depth=1)
+    assert {n["distance"] for n in data["nodes"]} == {1}
+    data, found = impact("Price", limit=1)
+    assert (len(found), data["truncated"]) == (1, True)
+    assert impact("tax")[0]["nodes"] == []
+
+
+def test_packages_and_activity(build, api):
+    run = build(
+        files={
+            "a.py": "import fastapi, json, requests\ndef f(): ...\n",
+            "b.py": "import requests\n",
+        }
+    )
+    packages = api.get(f"/api/v1/analyses/{run['id']}/packages").json()
+    assert packages == [
+        {"name": "fastapi", "files": 1, "framework": "FastAPI"},
+        {"name": "requests", "files": 2, "framework": None},
+    ]
+    seen = api.get(f"/api/v1/analyses/{run['id']}/activity").json()
+    assert seen["languages"] == [{"name": "Python", "files": 2}]
+    assert (seen["symbols"], seen["routes"]) == (1, 0)
+    assert {f["path"]: (f["lines"], f["symbols"]) for f in seen["recent"]} == {
+        "a.py": (2, 1),
+        "b.py": (1, 0),
+    }
