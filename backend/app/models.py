@@ -87,7 +87,7 @@ class AnalysisRun(Base):
     scanner_version: Mapped[str]
     # queued | scanning | completed | failed | cancelled
     status: Mapped[str] = mapped_column(default="queued")
-    # Step inside "scanning": listing | downloading | reading | saving
+    # Step inside "scanning": listing | downloading | reading | linking
     stage: Mapped[str | None]
     cancel_requested: Mapped[bool] = mapped_column(default=False)
     attempts: Mapped[int] = mapped_column(default=0)
@@ -128,6 +128,8 @@ class File(Base):
     parse_status: Mapped[str | None]
     parse_error: Mapped[str | None]
     redactions: Mapped[int] = mapped_column(default=0, server_default="0")
+    # Module-level variables, routers and mounts; input for building the graph.
+    module_facts: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class FileContent(Base):
@@ -178,6 +180,9 @@ class Import(Base):
     alias: Mapped[str | None]
     level: Mapped[int]
     line: Mapped[int]
+    resolution: Mapped[str | None]  # resolved | external | unresolved
+    detail: Mapped[str | None]  # the rule, the outside package, or the reason
+    target_id: Mapped[uuid.UUID | None]  # a node of the same run
 
 
 class Export(Base):
@@ -193,7 +198,7 @@ class Export(Base):
 
 
 class CallSite(Base):
-    """A call exactly as written. What it refers to is decided when the graph is built."""
+    """A call exactly as written, and what the graph builder made of it."""
 
     __tablename__ = "call_sites"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -203,9 +208,13 @@ class CallSite(Base):
     caller_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("symbols.id", ondelete="CASCADE"), index=True
     )
-    kind: Mapped[str] = mapped_column(default="call", server_default="call")  # call | new | jsx
+    kind: Mapped[str] = mapped_column(default="call", server_default="call")
     callee: Mapped[str]
     line: Mapped[int]
+    binding: Mapped[str | None]
+    resolution: Mapped[str | None]  # resolved | external | unresolved
+    detail: Mapped[str | None]  # the rule, the outside package, or the reason
+    target_id: Mapped[uuid.UUID | None]  # a node of the same run
 
 
 class Route(Base):
@@ -226,3 +235,49 @@ class Route(Base):
     path: Mapped[str | None]  # empty when it is not a literal
     handler: Mapped[str]
     line: Mapped[int]
+    router: Mapped[str | None]
+    # [{"path", "complete", "via": [{"file", "line"}]}], including prefixes from other files
+    full_paths: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+
+
+class Node(Base):
+    """Anything that can be linked. Files, symbols and routes keep their own id."""
+
+    __tablename__ = "nodes"
+    __table_args__ = (Index("ix_nodes_run_kind", "analysis_run_id", "kind"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    analysis_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysis_runs.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str]  # file | route | external | any symbol kind
+    name: Mapped[str]
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    start_line: Mapped[int | None]
+    end_line: Mapped[int | None]
+    details: Mapped[dict] = mapped_column(JSONB)
+
+
+class Edge(Base):
+    """A link the code gives evidence for. The source always depends on the target, except for
+    DEFINES and CONTAINS, which go from the container to its content."""
+
+    __tablename__ = "edges"
+    __table_args__ = (
+        UniqueConstraint("source_id", "target_id", "type"),
+        Index("ix_edges_run_type", "analysis_run_id", "type"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    analysis_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysis_runs.id", ondelete="CASCADE")
+    )
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"))
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("nodes.id", ondelete="CASCADE"), index=True
+    )
+    # DEFINES | CONTAINS | IMPORTS | CALLS | RENDERS | USES | INHERITS | ROUTES_TO
+    type: Mapped[str]
+    confidence: Mapped[float]
+    occurrences: Mapped[int]
+    evidence: Mapped[list] = mapped_column(JSONB)  # [{"line", "rule"}] in the source's file

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import new_session
 from app.errors import AppError, TransientError
+from app.graph.build import GraphBuilder
 from app.models import ACTIVE_STATUSES, AnalysisRun, Repository
 from app.services.github import GitHubClient
 from app.services.scanner import scan
@@ -101,6 +102,14 @@ class ProgressReporter:
             db.commit()
 
 
+def _build_graph(run_id: uuid.UUID, summary: dict, progress: ProgressReporter) -> dict:
+    total = summary["files_included"]
+    with new_session() as db:
+        graph = GraphBuilder(db, run_id, lambda: progress("linking", total, total)).build()
+        db.commit()
+    return graph
+
+
 def execute_run(run_id: uuid.UUID, github: GitHubClient | None = None) -> None:
     """Run one scan. Raises TransientError when the caller should retry it later."""
     settings = get_settings()
@@ -132,6 +141,7 @@ def execute_run(run_id: uuid.UUID, github: GitHubClient | None = None) -> None:
             sha = claimed.commit_sha
             manifest = scan(client, owner, name, sha, settings, progress, writer.add)
             writer.flush()
+        manifest.summary["graph"] = _build_graph(run_id, manifest.summary, progress)
         # Results become visible only here, so readers never see a partial scan.
         with new_session() as db:
             touch_run(

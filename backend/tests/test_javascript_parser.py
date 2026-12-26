@@ -289,3 +289,88 @@ def test_syntax_the_grammar_does_not_know_yet():
     assert parsed.error is None
     assert [(e.name, e.module) for e in parsed.exports] == [("*", "./types")]
     assert [(c.callee, c.line) for c in parsed.calls] == [("load", 2), ("this.ok", 5), ("after", 5)]
+
+
+def test_local_names_and_stated_types():
+    parsed = parse("""
+        const client = new Client()
+        const BASE = "/api"
+        function get() {}
+        function a(get, repo: Repo | null, { b }: Props, n: Map<string, X>) {
+          get(); repo.find(); b(); n.get()
+        }
+        const Page = () => {
+          const { data } = useThing()
+          const save = () => {}
+          const made = new Foo.Bar()
+          save(); data.map((x) => x.go()); made.run(); get(); client.send()
+          for (const i of data) i.go()
+          try { get() } catch (e) { e.log() }
+        }
+    """)
+    assert sorted({(c.callee, c.binding) for c in parsed.calls}, key=str) == [
+        ("Client", None),
+        ("Foo.Bar", None),
+        ("b", ""),
+        ("client.send", "Client"),
+        ("data.map", ""),
+        ("e.log", ""),
+        ("get", ""),
+        ("get", None),
+        ("i.go", ""),
+        ("made.run", "Foo.Bar"),
+        ("n.get", "Map"),
+        ("repo.find", "Repo"),
+        ("save", None),
+        ("useThing", None),
+        ("x.go", ""),
+    ]
+    assert (parsed.variables["client"].type, parsed.variables["BASE"].value) == ("Client", "/api")
+
+
+def test_references_and_attribute_types():
+    parsed = parse("""
+        import { api, Guard } from "./api"
+        const Page = () => {
+          const save = () => {}
+          useMutation({ mutationFn: api.save, onDone: save, other: unknown })
+          return <Form onSubmit={save} items={list} />
+        }
+        class S {
+          cache = new Cache()
+          readonly log: Logger
+          constructor(private repo: Repo, plain: X) { this.x = plain; on(this.stop) }
+        }
+    """)
+    names = [s.name for s in parsed.symbols]
+    assert [(r.callee, r.line, names[r.scope]) for r in parsed.references] == [
+        ("api.save", 4, "Page"),
+        ("save", 4, "Page"),
+        ("save", 5, "Page"),
+        ("this.stop", 10, "constructor"),
+    ]
+    assert parsed.symbols[names.index("S")].attributes == {
+        "cache": "Cache", "log": "Logger", "repo": "Repo", "x": "X",
+    }  # fmt: skip
+
+
+def test_mounts():
+    parsed = parse(
+        """
+        const express = require("express")
+        const app = express()
+        const api = express.Router()
+        app.use(express.json())
+        app.use("/api", auth, api)
+        api.use(require("./users"))
+        app.use(PREFIX, other.router)
+    """,
+        "a.js",
+    )
+    assert [(m.router, m.target, m.prefix, m.prefix_name) for m in parsed.mounts] == [
+        ("app", "auth", "/api", None),
+        ("app", "api", "/api", None),
+        ("api", "require('./users')", "", None),
+        ("app", "other.router", None, "PREFIX"),
+    ]
+    assert {n: r.root for n, r in parsed.routers.items()} == {"app": True, "api": False}

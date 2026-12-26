@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { memo, useEffect, useMemo } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { api, type CodeSymbol, type FileDetail } from './api'
-import { bytes, count, kindLabel, lineLink, reason, routePath } from './format'
+import { api, type CallSite, type CodeSymbol, type FileDetail } from './api'
+import {
+  bytes, certainty, count, kindLabel, lineLink, reason, routePath, unresolvedReason,
+} from './format'
 
 export function FilePage() {
   const id = useParams().id!
@@ -77,6 +79,7 @@ function FileView({ file }: { file: FileDetail }) {
           <aside className="sticky">
             {selected && <SymbolPanel key={selected.id} symbol={selected} />}
             <Outline file={file} selectedId={selected?.id} />
+            <Dependents key={file.id} nodeId={file.id} panel />
           </aside>
         </div>
       )}
@@ -117,14 +120,17 @@ function SymbolPanel({ symbol }: { symbol: CodeSymbol }) {
         {kindLabel(symbol)}{symbol.details.exported && ', exported'}, lines {symbol.start_line}–{symbol.end_line}
       </p>
       {detail.error && <p className="error" role="alert">{detail.error.message}</p>}
+      <Dependents nodeId={symbol.id} />
       {!!detail.data?.calls.length && (
         <>
-          <h2>Calls, as written</h2>
+          <h2>Calls</h2>
           <ul className="facts">
             {detail.data.calls.map((call, i) => (
               <li key={i}>
-                <Link to={lineLink(symbol.file_id, call.line)}><code>{callText(call)}</code></Link>{' '}
-                <span className="muted">line {call.line}</span>
+                <CallTarget call={call} />{' '}
+                <Link className="muted" to={lineLink(symbol.file_id, call.line)}>
+                  line {call.line}
+                </Link>
               </li>
             ))}
           </ul>
@@ -132,6 +138,74 @@ function SymbolPanel({ symbol }: { symbol: CodeSymbol }) {
       )}
     </section>
   )
+}
+
+function CallTarget({ call }: { call: CallSite }) {
+  const text = <code>{callText(call)}</code>
+  const { target } = call
+  if (target?.file_id && target.start_line)
+    return (
+      <>
+        <Link
+          to={lineLink(target.file_id, target.start_line, target.end_line ?? undefined)}
+          title={`${target.name}, ${target.path}:${target.start_line}`}
+        >
+          {text}
+        </Link>
+        {call.kind === 'ref' && <span className="muted"> used here, not called</span>}
+      </>
+    )
+  return (
+    <>
+      {text}{' '}
+      <span className="muted">
+        {call.resolution === 'external' && `outside code (${call.detail})`}
+        {call.resolution === 'unresolved' && `not linked: ${unresolvedReason(call.detail)}`}
+      </span>
+    </>
+  )
+}
+
+const DEPENDENT_TITLES: Record<string, string> = {
+  CALLS: 'Called by',
+  RENDERS: 'Rendered by',
+  USES: 'Used without a call by',
+  INHERITS: 'Extended by',
+  ROUTES_TO: 'Handles',
+  IMPORTS: 'Imported by',
+}
+
+/** Everything that depends on a file or symbol, each with the line that shows it. */
+function Dependents({ nodeId, panel }: { nodeId: string; panel?: boolean }) {
+  const links = useQuery({
+    queryKey: ['dependents', nodeId],
+    queryFn: () => api.dependents(nodeId),
+    staleTime: Infinity,
+    retry: false, // scans made before the graph existed have none
+  })
+  const groups = links.data?.incoming.filter((g) => g.type in DEPENDENT_TITLES) ?? []
+  if (groups.length === 0) return null
+  const content = groups.map((group) => (
+    <div key={group.type}>
+      <h2>{DEPENDENT_TITLES[group.type]} ({count(group.total)})</h2>
+      <ul className="facts">
+        {group.items.map(({ node, evidence, occurrences, confidence }) => (
+          <li key={node.id}>
+            <Link to={lineLink(node.file_id!, evidence[0].line)}><code>{node.name}</code></Link>{' '}
+            <span className="muted">
+              {node.kind === 'file' ? `line ${evidence[0].line}` : `${node.path}:${evidence[0].line}`}
+              {occurrences > 1 && ` and ${count(occurrences - 1)} more`}
+              {certainty(confidence) && ` · ${certainty(confidence)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {group.total > group.items.length && (
+        <p className="muted">Showing the first {count(group.items.length)}.</p>
+      )}
+    </div>
+  ))
+  return panel ? <section className="panel">{content}</section> : content
 }
 
 const callText = (call: { kind: string; callee: string }) =>
@@ -188,7 +262,12 @@ function Outline({ file, selectedId }: { file: FileDetail; selectedId?: string }
                     {item.name && ` → ${item.name}`}
                     {item.alias && ` as ${item.alias}`}
                   </code>
-                </Link>
+                </Link>{' '}
+                <span className="muted">
+                  {item.resolution === 'resolved' && <Link to={`/files/${item.target_id}`}>open file</Link>}
+                  {item.resolution === 'external' && 'outside code'}
+                  {item.resolution === 'unresolved' && `not linked: ${unresolvedReason(item.detail)}`}
+                </span>
               </li>
             ))}
           </ul>

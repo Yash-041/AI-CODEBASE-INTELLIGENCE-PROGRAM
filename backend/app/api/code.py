@@ -2,9 +2,12 @@ import uuid
 
 from fastapi import APIRouter
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from app.api.deps import Db, WorkspaceId
+from app.api.graph import node_out
 from app.api.schemas import (
+    CallOut,
     ExportOut,
     FileDetail,
     FileOut,
@@ -21,6 +24,7 @@ from app.models import (
     File,
     FileContent,
     Import,
+    Node,
     Repository,
     Route,
     Symbol,
@@ -72,8 +76,11 @@ def get_symbol(symbol_id: uuid.UUID, db: Db, workspace_id: WorkspaceId) -> Symbo
     if row is None:
         raise not_found("Symbol")
     symbol, path, commit_sha = row
-    calls = db.scalars(
-        select(CallSite)
+    target_file = aliased(File)
+    calls = db.execute(
+        select(CallSite, Node, target_file.path)
+        .outerjoin(Node, Node.id == CallSite.target_id)
+        .outerjoin(target_file, target_file.id == Node.file_id)
         .where(CallSite.caller_id == symbol_id)
         .order_by(CallSite.line, CallSite.callee)
     )
@@ -81,5 +88,10 @@ def get_symbol(symbol_id: uuid.UUID, db: Db, workspace_id: WorkspaceId) -> Symbo
         **SymbolOut.model_validate(symbol).model_dump(),
         path=path,
         commit_sha=commit_sha,
-        calls=calls.all(),
+        calls=[
+            CallOut.model_validate(call).model_copy(
+                update={"target": node_out(target, target_path) if target else None}
+            )
+            for call, target, target_path in calls
+        ],
     )

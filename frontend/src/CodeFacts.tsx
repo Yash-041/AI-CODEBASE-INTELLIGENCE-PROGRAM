@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from './api'
+import { api, type RouteHit } from './api'
 import { count, kindLabel, lineLink, routePath } from './format'
 
 export function CodeSearch({ runId }: { runId: string }) {
@@ -53,6 +53,13 @@ export function CodeSearch({ runId }: { runId: string }) {
   )
 }
 
+// Where the route is declared, and where each prefix in front of it comes from.
+const routeSource = (route: RouteHit) =>
+  [
+    `${route.file_path}:${route.line}`,
+    ...route.full_paths.flatMap((p) => p.via.map((v) => `mounted in ${v.file}:${v.line}`)),
+  ].join('\n')
+
 export function RouteList({ runId }: { runId: string }) {
   const [open, setOpen] = useState(false)
   const routes = useQuery({
@@ -65,14 +72,15 @@ export function RouteList({ runId }: { runId: string }) {
     <section className="panel">
       <h2>API routes</h2>
       <p className="muted">
-        As declared in each file. Prefixes added where a router is mounted are not included yet.
+        Full paths, including prefixes from other files. A path starting with … may have more in
+        front of it.
       </p>
       {routes.error && <p className="error" role="alert">{routes.error.message}</p>}
       <ul className="facts">
         {(open ? items : items.slice(0, 10)).map((route) => (
           <li key={route.id}>
             <span className="method">{route.method}</span>{' '}
-            <Link to={lineLink(route.file_id, route.line)} title={`${route.file_path}:${route.line}`}>
+            <Link to={lineLink(route.file_id, route.line)} title={routeSource(route)}>
               <code>{routePath(route)}</code>
             </Link>{' '}
             <span className="muted">

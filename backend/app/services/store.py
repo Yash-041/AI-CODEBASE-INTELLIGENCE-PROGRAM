@@ -2,10 +2,12 @@
 
 import uuid
 
-from sqlalchemy import delete, func, insert, update
+from psycopg.types.json import Jsonb
+from sqlalchemy import Table, delete, func, update
+from sqlalchemy.orm import Session
 
 from app.db import new_session
-from app.models import AnalysisRun, CallSite, Export, File, FileContent, Import, Route, Symbol
+from app.models import AnalysisRun, CallSite, Export, File, FileContent, Import, Node, Route, Symbol
 from app.parsers.model import ParsedFile
 from app.services.scanner import ManifestEntry
 
@@ -34,10 +36,23 @@ def touch_run(db, run_id: uuid.UUID, **values) -> None:
 
 
 def discard_results(run_ids: list[uuid.UUID]) -> None:
-    """Remove partial results of runs that did not complete. Everything cascades from files."""
+    """Remove partial results of runs that did not complete. The rest cascades from these."""
     with new_session() as db:
+        db.execute(delete(Node).where(Node.analysis_run_id.in_(run_ids)))
         db.execute(delete(File).where(File.analysis_run_id.in_(run_ids)))
         db.commit()
+
+
+def _copy_rows(db: Session, table: Table, rows: list[dict]) -> None:
+    """Load rows with COPY, which is several times faster than INSERT. It bypasses SQLAlchemy, so
+    every column without a database default must be given."""
+    columns = list(rows[0])
+    names = ", ".join(table.c[column].name for column in columns)
+    cursor = db.connection().connection.driver_connection.cursor()
+    with cursor, cursor.copy(f"COPY {table.name} ({names}) FROM STDIN") as copy:
+        for row in rows:
+            values = (row[column] for column in columns)
+            copy.write_row([Jsonb(v) if isinstance(v, dict | list) else v for v in values])
 
 
 class ResultWriter:
@@ -59,7 +74,14 @@ class ResultWriter:
 
     def add(self, entry: ManifestEntry, content: str | None, parsed: ParsedFile | None) -> None:
         file_id = uuid.uuid4()
-        self._add(File, id=file_id, analysis_run_id=self.run_id, **vars(entry))
+        facts = {}
+        if parsed is not None:
+            facts = {
+                "variables": {name: vars(v) for name, v in parsed.variables.items()},
+                "routers": {name: vars(r) for name, r in parsed.routers.items()},
+                "mounts": [vars(m) for m in parsed.mounts],
+            }
+        self._add(File, id=file_id, analysis_run_id=self.run_id, module_facts=facts, **vars(entry))
         if content is not None:
             self._add(FileContent, file_id=file_id, content=content)
             self.byte_count += len(content)
@@ -77,6 +99,8 @@ class ResultWriter:
         for symbol_id, symbol in zip(ids, parsed.symbols, strict=True):
             fields = vars(symbol) | {"id": symbol_id, "file_id": file_id}
             fields["parent_id"] = ref(fields.pop("parent"))
+            hints = {key: fields.pop(key) for key in ("attributes", "constants", "block")}
+            fields["details"] = symbol.details | {k: v for k, v in hints.items() if v}
             self._add(Symbol, analysis_run_id=self.run_id, **fields)
         for item in parsed.imports:
             fields = vars(item) | {"id": uuid.uuid4(), "file_id": file_id}
@@ -84,7 +108,7 @@ class ResultWriter:
             self._add(Import, **fields)
         for item in parsed.exports:
             self._add(Export, id=uuid.uuid4(), file_id=file_id, **vars(item))
-        for item in parsed.calls:
+        for item in (*parsed.calls, *parsed.references):
             fields = vars(item) | {"id": uuid.uuid4(), "file_id": file_id}
             fields["caller_id"] = ref(fields.pop("scope"))
             self._add(CallSite, **fields)
@@ -98,6 +122,6 @@ class ResultWriter:
             touch_run(db, self.run_id)
             for table, rows in self.rows.items():
                 if rows:
-                    db.execute(insert(table.__table__), rows)
+                    _copy_rows(db, table.__table__, rows)
             db.commit()
         self._reset()

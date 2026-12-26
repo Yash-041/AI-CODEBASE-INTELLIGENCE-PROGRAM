@@ -3,9 +3,10 @@
 Helps developers understand unfamiliar repositories. The code and the relationships extracted from
 it are the evidence; AI only interprets them.
 
-**Status:** Stage 3 done. Connect a public GitHub repository, scan it at a pinned commit, then
-browse its files, search functions, classes, components and types, and see routes, imports, exports
-and calls with their source lines, for Python and JavaScript/TypeScript. The graph and AI come later.
+**Status:** Stage 4 done. Connect a public GitHub repository, scan it at a pinned commit, then
+browse its files, search functions, classes, components and types, and follow what calls, imports,
+extends or handles what, each link with its source line, for Python and JavaScript/TypeScript. The
+architecture view and AI come later.
 
 ## Run it
 
@@ -61,7 +62,8 @@ npm run build
    and repository code is never run.
 4. For each file it hides likely credentials, parses the cleaned text, and saves both in batches.
    Partial results of failed or cancelled scans are deleted and never shown.
-5. It marks the run completed, which makes the results visible.
+5. It links calls, imports, base classes and route handlers to their definitions.
+6. It marks the run completed, which makes the results visible.
 
 ## What the parsers record
 
@@ -75,10 +77,9 @@ npm run build
 
 Everything has line numbers. The golden tests in `backend/tests/test_*_parser.py` show exact output.
 
-- Calls are stored as written (`self.repo.find`). Linking them to definitions is the graph's job.
+- Calls are stored as written (`self.repo.find`), next to what they were linked to.
 - Functions without a name are not listed; their calls belong to the nearest named function.
-- A route on a router defined in another file has an unknown framework. Prefixes added where a router
-  is mounted (`include_router`, `app.use`, Django's `include`) are not applied yet.
+- A route on a router defined in another file has an unknown framework.
 - Routes registered other ways, such as `add_api_route`, are not detected.
 - Code inside `.vue` and `.svelte` files is not parsed.
 - JavaScript with a syntax error is marked partly parsed, and the rest of the file is kept.
@@ -86,11 +87,38 @@ Everything has line numbers. The golden tests in `backend/tests/test_*_parser.py
 
 Every skipped file is recorded with a reason. An ignored folder is one entry with a file count.
 
+## How calls and imports are linked
+
+`backend/app/graph` builds nodes (files, symbols, routes, outside packages) and typed links between
+them: `DEFINES`, `CONTAINS`, `IMPORTS`, `CALLS`, `RENDERS`, `USES`, `INHERITS` and `ROUTES_TO`.
+
+A link is made only when the code says what the target is: a definition in scope, an import followed
+through re-exports, or a variable whose type is written down or that was just created with `new X()`
+or `X()`. A method is never matched by its name alone. Every call ends up in one of three groups:
+
+- **resolved**: linked to a definition, with the source line, the rule used and a confidence. The
+  confidence ranks rules by how direct their evidence is; it is not a measured probability.
+- **external**: goes to a package or built-in outside the repository.
+- **unresolved**: the source alone does not say, and the reason is stored.
+
+Routes get their full paths, including prefixes from `include_router`, `app.use`, Django's `include`
+and so on. A path is marked incomplete when part of it is only known at run time.
+
+Not linked: callbacks received as parameters, values returned by functions without a stated class,
+methods of interfaces and object types, and constants that hold a function made by another call, such
+as `memo(Page)` or `throttle(save)`.
+
+| Endpoint (under `/api/v1`) | Gives |
+|---|---|
+| `GET /nodes/{id}/relationships` | links into and out of a file, symbol or route, grouped by type |
+| `GET /symbols/{id}/relationships` | the same, for symbols |
+| `GET /nodes/{id}/neighborhood` | everything within `depth` links (at most 5), up to `limit` nodes |
+
 ## Differences from the blueprint
 
 - Impact analysis will treat dependencies as context, separate from affected callers.
 - `files` has no `workspace_id` yet; access is checked through its run and repository.
-- The graph will use a general `nodes` table, with unresolved references stored separately (Stage 4).
+- The graph uses a general `nodes` table. Unresolved references stay with the calls and imports.
 - Source text is stored per scan after secret redaction. Redaction matches known patterns, so treat
   it as a safety net, not a guarantee.
 

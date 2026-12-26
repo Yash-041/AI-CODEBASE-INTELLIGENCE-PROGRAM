@@ -25,6 +25,10 @@ export interface Summary {
   imports?: number
   calls?: number
   routes?: number
+  // Missing on scans made before the relationship graph existed.
+  graph?: {
+    calls: { total: number; resolved: number; external: number; unresolved: number }
+  }
 }
 
 export interface Analysis {
@@ -33,7 +37,7 @@ export interface Analysis {
   ref: string
   commit_sha: string
   status: RunStatus
-  stage: 'listing' | 'downloading' | 'reading' | 'saving' | null
+  stage: 'listing' | 'downloading' | 'reading' | 'linking' | null
   cancel_requested: boolean
   files_total: number
   files_done: number
@@ -72,7 +76,54 @@ export interface SymbolHit extends CodeSymbol {
 }
 
 export interface SymbolDetail extends SymbolHit {
-  calls: { kind: 'call' | 'new' | 'jsx'; callee: string; line: number }[]
+  calls: CallSite[]
+}
+
+export interface GraphNode {
+  id: string
+  kind: string
+  name: string
+  file_id: string | null
+  path: string | null
+  start_line: number | null
+  end_line: number | null
+}
+
+export type Resolution = 'resolved' | 'external' | 'unresolved'
+
+export interface CallSite {
+  // "ref" is a function passed as a value, not called.
+  kind: 'call' | 'new' | 'jsx' | 'ref'
+  callee: string
+  line: number
+  resolution: Resolution | null
+  detail: string | null
+  target: GraphNode | null
+}
+
+export interface Relationship {
+  type: string
+  confidence: number
+  occurrences: number
+  evidence: { line: number; rule: string }[]
+  node: GraphNode
+}
+
+export interface RelationshipGroup {
+  type: string
+  total: number
+  items: Relationship[]
+}
+
+export interface ImportFact {
+  module: string
+  name: string | null
+  alias: string | null
+  level: number
+  line: number
+  resolution: Resolution | null
+  detail: string | null
+  target_id: string | null
 }
 
 export interface Route {
@@ -85,6 +136,7 @@ export interface Route {
   path: string | null
   handler: string
   line: number
+  full_paths: { path: string; complete: boolean; via: { file: string; line: number }[] }[]
 }
 
 export interface RouteHit extends Route {
@@ -108,7 +160,7 @@ export interface FileDetail {
   redactions: number
   content: string | null
   symbols: CodeSymbol[]
-  imports: { module: string; name: string | null; alias: string | null; level: number; line: number }[]
+  imports: ImportFact[]
   exports: { name: string; local_name: string | null; module: string | null; line: number }[]
   routes: Route[]
 }
@@ -147,6 +199,8 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   return data as T
 }
 
+const DEPENDENTS_LIMIT = 100
+
 export const api = {
   repositories: () => request<Repository[]>('/repositories'),
   repository: (id: string) => request<Repository>(`/repositories/${id}`),
@@ -166,6 +220,10 @@ export const api = {
     request<{ total: number; items: RouteHit[] }>(`/analyses/${id}/routes`),
   file: (id: string) => request<FileDetail>(`/files/${id}`),
   symbol: (id: string) => request<SymbolDetail>(`/symbols/${id}`),
+  dependents: (id: string) =>
+    request<{ incoming: RelationshipGroup[] }>(
+      `/nodes/${id}/relationships?direction=incoming&limit=${DEPENDENTS_LIMIT}`,
+    ),
   tree: (id: string, path: string) =>
     request<{ children: TreeNode[] }>(`/analyses/${id}/tree?path=${encodeURIComponent(path)}`),
 }

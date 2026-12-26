@@ -24,8 +24,28 @@ export const reason = (key: string | null) => (key ? (REASONS[key] ?? key) : '')
 export const lineLink = (fileId: string, start: number, end = start) =>
   `/files/${fileId}#L${start}${end > start ? `-${end}` : ''}`
 
-export const routePath = (route: Route) =>
-  route.path === null ? `${route.prefix} (path is not a literal)` : route.prefix + route.path || '/'
+export function routePath(route: Route): string {
+  if (route.path === null) return `${route.prefix} (path is not a literal)`
+  // Scans made before the graph have only the path as declared.
+  if (!route.full_paths.length) return route.prefix + route.path || '/'
+  return route.full_paths.map((p) => (p.complete ? p.path : `…${p.path}`)).join(', ')
+}
+
+const UNRESOLVED: Record<string, string> = {
+  local_variable: 'comes from a local variable',
+  unknown_type: 'type of the object is unknown',
+  unknown_receiver: 'object is unknown',
+  unknown_attribute: 'not found on that object',
+  unknown_name: 'name not found',
+  module_not_found: 'module not found',
+  folder_only: 'a folder without its own file',
+  not_a_function: 'not a function or class',
+}
+export const unresolvedReason = (key: string | null) => (key ? (UNRESOLVED[key] ?? key) : '')
+
+// How direct the evidence for a link is. Exact links need no remark.
+export const certainty = (confidence: number) =>
+  confidence >= 0.9 ? '' : confidence >= 0.75 ? 'likely' : 'possible'
 
 export const kindLabel = (symbol: CodeSymbol) =>
   symbol.details.component ? 'component' : symbol.kind

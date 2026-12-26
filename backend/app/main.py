@@ -7,7 +7,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api import analyses, code, repositories
+from app.api import analyses, code, graph, repositories
 from app.api.deps import Db
 from app.config import get_settings
 from app.errors import AppError
@@ -57,3 +57,4 @@ def health(db: Db) -> dict:
 app.include_router(repositories.router, prefix="/api/v1")
 app.include_router(analyses.router, prefix="/api/v1")
 app.include_router(code.router, prefix="/api/v1")
+app.include_router(graph.router, prefix="/api/v1")

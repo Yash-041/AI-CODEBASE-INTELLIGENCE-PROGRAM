@@ -229,3 +229,112 @@ def test_reads_the_newest_syntax():
     """)
     assert parsed.error is None
     assert parsed.calls[0].callee == "g"
+
+
+def bindings(parsed):
+    return [(c.callee, c.binding) for c in parsed.calls]
+
+
+def test_local_names_and_stated_types():
+    parsed = parse("""
+        def get(): ...
+        client = Client()
+        Dep = Annotated[Session, Depends(get)]
+        def a(get, repo: "Repo | None", s: Dep, opt: Optional[models.Repo]):
+            get()
+            repo.find()
+            s.add()
+            opt.find()
+        def b(items):
+            get()
+            client.send()
+            made = Repo()
+            made.find()
+            twice = Repo()
+            twice = other
+            twice.find()
+            for item in items:
+                item.run()
+            def helper(): ...
+            helper()
+            items.sort(key=lambda get: get())
+        class C:
+            def m(self):
+                self.go()
+    """)
+    assert bindings(parsed) == [
+        ("Client", None),
+        ("Depends", None),
+        ("get", ""),
+        ("repo.find", ""),  # a quoted union is not worth guessing at
+        ("s.add", "Dep"),
+        ("opt.find", "models.Repo"),
+        ("get", None),
+        ("client.send", "Client"),
+        ("Repo", None),
+        ("made.find", "Repo"),
+        ("Repo", None),
+        ("twice.find", ""),
+        ("item.run", ""),
+        ("helper", None),
+        ("items.sort", ""),
+        ("get", ""),
+        ("self.go", None),
+    ]
+    assert {n: v.type for n, v in parsed.variables.items()} == {
+        "client": "Client", "Dep": "Session",
+    }  # fmt: skip
+
+
+def test_references_attributes_and_constants():
+    parsed = parse("""
+        from .deps import get_db
+        PREFIX = "/api"
+        @login_required
+        def view(db=Depends(get_db), size=len(PREFIX)): ...
+        class Service(Base):
+            URL: str = "/v1"
+            repo: Repo
+            def __init__(self, mail: Mailer, x):
+                self.mail = mail
+                self.cache = Cache(x)
+                run(self.stop, view)
+        handlers = {"a": view, "b": unknown}
+    """)
+    assert [(r.callee, r.line, r.scope) for r in parsed.references] == [
+        ("get_db", 4, None),
+        ("self.stop", 11, 2),
+        ("view", 11, 2),
+        ("view", 12, None),
+    ]
+    service = parsed.symbols[1]
+    assert service.attributes == {"URL": "str", "repo": "Repo", "mail": "Mailer", "cache": "Cache"}
+    assert service.constants == {"URL": "/v1"}
+    assert parsed.variables["PREFIX"].value == "/api"
+
+
+def test_mounts():
+    def mounts(parsed):
+        return [(m.router, m.target, m.prefix, m.prefix_name) for m in parsed.mounts]
+
+    fastapi = parse("""
+        from fastapi import FastAPI, APIRouter
+        app = FastAPI()
+        api = APIRouter(prefix="/x")
+        api.include_router(users.router, prefix="/users")
+        app.include_router(api, prefix=settings.API)
+        app.include_router(other)
+    """)
+    assert mounts(fastapi) == [
+        ("api", "users.router", "/users", None),
+        ("app", "api", None, "settings.API"),
+        ("app", "other", "", None),
+    ]
+    assert {n: (r.prefix, r.root) for n, r in fastapi.routers.items()} == {
+        "app": ("", True), "api": ("/x", False),
+    }  # fmt: skip
+    django = parse("""
+        from django.urls import include, path
+        urlpatterns = [path("api/", include("shop.urls")), path("x/", include(router.urls))]
+    """)
+    assert mounts(django) == [("urlpatterns", "shop.urls", "api/", None)]

@@ -277,5 +277,4 @@ def scan(
             archive.seek(0)
             _read_archive(archive, wanted, settings, progress, sink, counts)
 
-    progress("saving", len(wanted), len(wanted))
     return Manifest(entries, summarize(entries, counts), build_warnings(entries, settings))

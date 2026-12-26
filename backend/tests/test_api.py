@@ -13,6 +13,7 @@ from app.models import (
     File,
     FileContent,
     Import,
+    Node,
     Repository,
     Route,
     Symbol,
@@ -198,6 +199,8 @@ def test_other_workspaces_are_invisible(api, db):
         start_line=1, end_line=1, signature="def f()", details={},
     )  # fmt: skip
     db.add(symbol)
+    db.flush()
+    db.add(Node(id=symbol.id, analysis_run_id=run.id, kind="function", name="f", details={}))
     db.commit()
 
     assert api.get("/api/v1/repositories").json() == []
@@ -208,6 +211,9 @@ def test_other_workspaces_are_invisible(api, db):
         ("POST", f"{analysis}/cancel"), ("GET", f"{analysis}/symbols"),
         ("GET", f"{analysis}/routes"),
         ("GET", f"/api/v1/files/{file.id}"), ("GET", f"/api/v1/symbols/{symbol.id}"),
+        ("GET", f"/api/v1/symbols/{symbol.id}/relationships"),
+        ("GET", f"/api/v1/nodes/{symbol.id}/relationships"),
+        ("GET", f"/api/v1/nodes/{symbol.id}/neighborhood"),
     ]:  # fmt: skip
         response = api.request(method, url, json={} if method == "POST" else None)
         assert response.status_code == 404, (method, url)

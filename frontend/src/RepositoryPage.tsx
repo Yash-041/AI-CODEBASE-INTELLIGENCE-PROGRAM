@@ -138,7 +138,7 @@ const STAGES = {
   listing: 'Listing files',
   downloading: 'Downloading the commit',
   reading: 'Reading files',
-  saving: 'Saving results',
+  linking: 'Linking calls and imports',
 }
 
 interface RunViewProps {
@@ -199,6 +199,7 @@ function RunView({ repo, run, onCancel, cancelling }: RunViewProps) {
 }
 
 function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysis['summary']> }) {
+  const calls = summary.graph?.calls
   return (
     <>
       <dl className="stats">
@@ -210,12 +211,23 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
           <>
             <div><dt>Parsed</dt><dd>{count((summary.files_parsed ?? 0) + (summary.files_partial ?? 0))}</dd></div>
             <div><dt>Symbols</dt><dd>{count(summary.symbols ?? 0)}</dd></div>
-            <div><dt>Calls</dt><dd>{count(summary.calls ?? 0)}</dd></div>
+            <div>
+              <dt>Calls</dt>
+              <dd>{count(calls?.total ?? summary.calls ?? 0)}</dd>
+            </div>
             <div><dt>Routes</dt><dd>{count(summary.routes ?? 0)}</dd></div>
           </>
         )}
         <div><dt>Source size</dt><dd>{bytes(summary.bytes_included)}</dd></div>
       </dl>
+
+      {calls && calls.total > 0 && (
+        <p className="muted">
+          Of the calls, {count(calls.resolved)} are linked to a definition in this repository,{' '}
+          {count(calls.external)} go to outside code, and {count(calls.unresolved)} could not be
+          linked from the source alone.
+        </p>
+      )}
 
       {run.warnings.length > 0 && (
         <ul className="warnings">
@@ -225,6 +237,11 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
 
       {!summary.parser_version && (
         <p className="muted">This scan was made before code parsing existed. Scan again to use it.</p>
+      )}
+      {summary.parser_version && !summary.graph && (
+        <p className="muted">
+          This scan was made before calls and imports were linked. Scan again to link them.
+        </p>
       )}
       {!!summary.symbols && <CodeSearch key={run.id} runId={run.id} />}
 

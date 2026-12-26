@@ -7,7 +7,17 @@ import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
-from app.parsers.model import Call, Export, Import, ParsedFile, Route, Symbol
+from app.parsers.model import (
+    Call,
+    Export,
+    Import,
+    Mount,
+    ParsedFile,
+    Route,
+    Router,
+    Symbol,
+    Variable,
+)
 
 MAX_TEXT = 500
 MAX_CHAIN = 50
@@ -31,6 +41,10 @@ DECLARATIONS = {
 CLASS_MEMBERS = {"method_definition", "abstract_method_signature", "method_signature"}
 CLASS_FIELDS = {"public_field_definition", "field_definition"}
 # Statements that only wrap a declaration, so its comment and position belong to the declaration.
+FUNCTION_NODES = FUNCTIONS | {
+    "function_declaration", "generator_function_declaration", "method_definition",
+}  # fmt: skip
+SIMPLE_NAME = re.compile(r"[\w$]+(?:\.#?[\w$]+)*")
 WRAPPERS = {
     "export_statement", "lexical_declaration", "variable_declaration", "expression_statement",
     "ambient_declaration",
@@ -150,6 +164,9 @@ def _dotted(node: Node | None) -> str:
                 break
             parts.append("()")
             node = node.child_by_field_name("function")
+        elif kind == "new_expression" and parts:  # `new Repo().find`
+            parts.append("()")
+            node = node.child_by_field_name("constructor")
         elif kind == "unary_expression":  # the grammar reads `!a.b!(c)` as `(!a.b!)(c)`
             node = node.child_by_field_name("argument")
         elif kind == "subscript_expression":
@@ -188,6 +205,113 @@ def _pattern_names(pattern: Node) -> list[tuple[str, str]]:
     return found
 
 
+def _type_name(annotation: Node | None) -> str:
+    """The class named by a type annotation: "Repo" for `: Repo`, `: Repo<T>` or `: Repo | null`."""
+    if annotation is None:
+        return ""
+    node = annotation.named_children[0] if annotation.named_children else None
+    while node is not None and node.type == "union_type":
+        parts = [c for c in node.named_children if _text(c) not in ("null", "undefined")]
+        node = parts[0] if len(parts) == 1 else None
+    if node is not None and node.type == "generic_type":
+        node = node.child_by_field_name("name")
+    if node is None or node.type not in ("type_identifier", "nested_type_identifier"):
+        return ""
+    return _text(node)[:MAX_TEXT]
+
+
+def _value_type(value: Node | None) -> str:
+    """ "Repo" for `new Repo()`."""
+    if value is None or value.type != "new_expression":
+        return ""
+    name = _dotted(value.child_by_field_name("constructor"))
+    return name if SIMPLE_NAME.fullmatch(name) else ""
+
+
+class _Locals:
+    """Names bound inside one function (or the module), with their types where stated."""
+
+    def __init__(self, owner: Node, parent: _Locals | None):
+        self.parent = parent
+        # None marks a nested function, class or object, which is resolved by name instead.
+        self.names: dict[str, str | None] = {}
+        self.values: dict[str, str] = {}
+        stack: list[Node] = []
+        for child in owner.named_children:
+            if child.type == "formal_parameters":
+                for parameter in child.named_children:
+                    self._add_parameter(parameter)
+            elif child.type == "identifier" and owner.type == "arrow_function":
+                self._bind(_text(child), "")  # x => ...
+            stack.append(child)
+        stack.reverse()
+        while stack:
+            node = stack.pop()
+            kind = node.type
+            if kind in DECLARATIONS:
+                if name := _text(node.child_by_field_name("name")):
+                    self.names[name] = None
+                continue
+            if kind in FUNCTION_NODES or kind in ("class", "formal_parameters"):
+                continue
+            if kind == "variable_declarator":
+                self._add_variable(node)
+            elif kind in ("catch_clause", "for_in_statement"):
+                field_name = "parameter" if kind == "catch_clause" else "left"
+                pattern = node.child_by_field_name(field_name)
+                if pattern is not None:
+                    for _, local in _pattern_names(pattern):
+                        self._bind(local, "")
+            stack.extend(reversed(node.named_children))
+
+    def _add_parameter(self, node: Node) -> None:
+        pattern = node.child_by_field_name("pattern") or node
+        if pattern.type == "assignment_pattern":
+            pattern = pattern.child_by_field_name("left") or pattern
+        type_name = _type_name(node.child_by_field_name("type"))
+        simple = pattern.type == "identifier"
+        for _, local in _pattern_names(pattern):
+            self._bind(local, type_name if simple else "")
+
+    def _add_variable(self, node: Node) -> None:
+        pattern, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+        if pattern is None:
+            return
+        value = _unwrap(value)
+        if value is not None and value.type == "call_expression":
+            wrapped = _dotted(value.child_by_field_name("function")) in PASS_THROUGH
+            if wrapped or _required_module(value) is not None:
+                for _, local in _pattern_names(pattern):
+                    self.names[local] = None
+                return
+        if pattern.type != "identifier":
+            for _, local in _pattern_names(pattern):
+                self._bind(local, "")
+            return
+        name = _text(pattern)
+        if value is not None and value.type in FUNCTIONS | {"class", "object"}:
+            self.names[name] = None
+            return
+        self._bind(name, _type_name(node.child_by_field_name("type")) or _value_type(value))
+        if (text := _literal(value)) is not None:
+            self.values[name] = text
+
+    def _bind(self, name: str, type_name: str) -> None:
+        if name in self.names and self.names[name] is None:
+            return
+        if self.names.get(name, type_name) != type_name:
+            type_name = ""
+        self.names[name] = type_name
+
+    def lookup(self, name: str) -> str | None:
+        scope: _Locals | None = self
+        while scope is not None:
+            if name in scope.names:
+                return scope.names[name]
+            scope = scope.parent
+        return None
+
+
 def _doc_line(comment: Node | None, before: Node) -> str | None:
     """First line of a /** comment */ that directly precedes a node."""
     if comment is None or comment.type != "comment":
@@ -221,6 +345,30 @@ class _Naming:
     context: _Context
 
 
+@dataclass(frozen=True)
+class _Blocks:
+    """The innermost nested block and function body around a node, up to the enclosing symbol.
+    None means the whole of that symbol, or of the module."""
+
+    block: Node | None = None
+    function: Node | None = None
+
+    def inside(self, node: Node, is_symbol: bool) -> _Blocks:
+        """The blocks around the children of a node."""
+        if is_symbol:
+            return _Blocks()
+        if node.type in FUNCTION_NODES and (body := node.child_by_field_name("body")):
+            return _Blocks(body, body)
+        if node.type in ("statement_block", "switch_body") and node != self.function:
+            # The body of a named function is the function itself, not a block inside it.
+            if self.block is None and node.parent and node.parent.type in FUNCTION_NODES:
+                return self
+            if node.parent and node.parent.type == "internal_module":
+                return self
+            return _Blocks(node, self.function)
+        return self
+
+
 @dataclass
 class _Extractor:
     path: str
@@ -229,30 +377,53 @@ class _Extractor:
     named: dict[int, _Naming] = field(default_factory=dict)
     imported: dict[str, str] = field(default_factory=dict)  # local name -> "module:name"
     routers: dict[str, str] = field(default_factory=dict)  # variable -> framework
+    names: _Locals | None = None  # locals of the function being visited
+    blocks: _Blocks = field(default_factory=lambda: _Blocks())
+    mount_calls: list[Node] = field(default_factory=list)
     controllers: dict[int, str] = field(default_factory=dict)  # Nest class symbol -> prefix
     route_calls: list[tuple[Node, str]] = field(default_factory=list)
     error_line: int | None = None
 
     def run(self, root: Node) -> ParsedFile:
         # An explicit stack, because expressions nest deeper than Python can recurse.
-        stack: list[tuple[Node, int | None, _Context]] = [(root, None, _Context())]
+        module = _Locals(root, None)
+        stack = [(root, None, _Context(), module, _Blocks())]
         while stack:
-            node, scope, context = stack.pop()
+            node, scope, context, self.names, self.blocks = stack.pop()
             if (node.is_error or node.is_missing) and self.error_line is None:
                 self.error_line = _line(node)
             inner = self._visit(node, scope, context)
-            stack.extend(reversed(self._children(node, scope, inner, context)))
+            names = self.names
+            if node.type in FUNCTION_NODES:
+                names = _Locals(node, names)
+            children = self._children(node, scope, inner, context)
+            blocks = self.blocks.inside(node, inner != scope)
+            stack.extend((*child, names, blocks) for child in reversed(children))
 
         # A chain such as route("/x").get(a).post(b) is nested inside out; restore its order.
         self.route_calls.sort(key=lambda item: _verb_node(item[0]).start_byte)
         for call, verb in self.route_calls:
             self._add_router_route(call, verb)
         self._add_next_routes()
+        for call in self.mount_calls:
+            self._add_mounts(call)
+        known = self.imported.keys() | {"this"}
+        known |= {s.qualified_name.partition(".")[0] for s in self.out.symbols}
+        known |= {s.name for s in self.out.symbols}
+        self.out.references = [
+            r for r in self.out.references if r.callee.partition(".")[0] in known
+        ]
+        self.out.variables = {
+            name: Variable(type_name, module.values.get(name))
+            for name, type_name in module.names.items()
+            if type_name is not None
+        }
         exported = {e.local_name for e in self.out.exports if e.module is None}
         for symbol in self.out.symbols:
-            if symbol.parent is None and symbol.qualified_name in exported:
+            if symbol.qualified_name in exported and symbol.parent is None and not symbol.block:
                 symbol.details["exported"] = True
-        for facts in (self.out.imports, self.out.exports, self.out.calls, self.out.routes):
+        out = self.out
+        for facts in (out.imports, out.exports, out.calls, out.references, out.routes):
             facts.sort(key=lambda fact: fact.line)
         if root.has_error:
             self.out.partial = True
@@ -305,7 +476,7 @@ class _Extractor:
         elif kind == "assignment_expression":
             self._visit_assignment(node, scope, context)
         elif kind == "class_body":
-            self._name_members(node)
+            self._name_members(node, None if scope is None else self.out.symbols[scope])
         elif kind == "export_statement":
             self._visit_export(node, context)
         elif kind == "import_statement":
@@ -319,13 +490,38 @@ class _Extractor:
             # Lowercase tags are plain HTML elements.
             if name is not None and ("." in _text(name) or _text(name)[:1].isupper()):
                 self._add_call(node, name, scope, "jsx")
+        elif kind == "pair":
+            self._add_reference(node.child_by_field_name("value"), scope)
+        elif kind == "shorthand_property_identifier":
+            self._add_reference(node, scope)
+        elif kind == "jsx_expression" and node.named_children:
+            self._add_reference(node.named_children[0], scope)
+        elif kind == "decorator" and node.named_children:
+            self._add_reference(node.named_children[0], scope)
         if kind.startswith("jsx_") and scope is not None:
             symbol = self.out.symbols[scope]
             if symbol.kind == "function" and symbol.name[:1].isupper():
                 symbol.details["component"] = True
         return scope
 
+    def _add_reference(self, node: Node | None, scope: int | None) -> None:
+        """A function or class passed along rather than called, such as onClick={save}."""
+        if node is None or node.type not in (
+            "identifier", "member_expression", "shorthand_property_identifier",
+        ):  # fmt: skip
+            return
+        name = _text(node) if node.type == "shorthand_property_identifier" else _dotted(node)
+        if SIMPLE_NAME.fullmatch(name) and self.names.lookup(name.partition(".")[0]) is None:
+            self.out.references.append(Call(name[:MAX_TEXT], _line(node), scope, "ref"))
+
     # ---- symbols
+
+    def _visible_block(self, start: Node) -> tuple[int, int] | None:
+        if start.type == "assignment_expression":
+            return None  # assigned to something that may be declared further out
+        is_var = start.parent is not None and start.parent.type == "variable_declaration"
+        block = self.blocks.function if is_var else self.blocks.block
+        return block and (_line(block), block.end_point[0] + 1)
 
     def _add_symbol(self, node: Node, scope: int | None, naming: _Naming) -> int:
         parent = self.out.symbols[scope] if scope is not None else None
@@ -335,6 +531,8 @@ class _Extractor:
         decorators += [c for c in node.named_children if c.type == "decorator"]
         if decorators:
             details["decorators"] = [_text(d)[1:][:MAX_TEXT] for d in decorators]
+        if naming.kind == "method" and any(c.type == "static" for c in naming.start.children):
+            details["static"] = True
         if naming.kind == "class" and (bases := self._bases(node)):
             details["bases"] = bases
 
@@ -351,6 +549,7 @@ class _Extractor:
                 signature=self._signature(node, naming.start),
                 docstring=naming.context.doc,
                 details=details,
+                block=self._visible_block(naming.start),
             )
         )
         index = len(self.out.symbols) - 1
@@ -426,7 +625,28 @@ class _Extractor:
                         key = _text(member.child_by_field_name("key")).strip("'\"")
                         work.append((member.child_by_field_name("value"), key, inner, member, own))
 
-    def _name_members(self, body: Node) -> None:
+    @staticmethod
+    def _add_member_types(owner: Symbol, member: Node, name: str) -> None:
+        """Types of class attributes, from fields and `constructor(private repo: Repo)`."""
+        if member.type in CLASS_FIELDS:
+            value = _unwrap(member.child_by_field_name("value"))
+            type_name = _type_name(member.child_by_field_name("type")) or _value_type(value)
+            if value is None or value.type not in FUNCTIONS:
+                owner.attributes[name] = type_name  # "" when unknown; it still hides a base's
+            if (text := _literal(value)) is not None:
+                owner.constants[name] = text
+        elif member.type == "method_definition" and name == "constructor":
+            parameters = member.child_by_field_name("parameters")
+            for parameter in parameters.named_children if parameters else ():
+                if any(
+                    c.type in ("accessibility_modifier", "readonly") for c in parameter.children
+                ):
+                    pattern = parameter.child_by_field_name("pattern")
+                    type_name = _type_name(parameter.child_by_field_name("type"))
+                    if type_name and pattern is not None:
+                        owner.attributes[_text(pattern)] = type_name
+
+    def _name_members(self, body: Node, owner: Symbol | None) -> None:
         previous, decorators = None, []
         for member in body.named_children:
             if member.type == "decorator":
@@ -441,6 +661,8 @@ class _Extractor:
             name = _text(
                 member.child_by_field_name("name") or member.child_by_field_name("property")
             )
+            if owner is not None:
+                self._add_member_types(owner, member, name)
             if member.type in CLASS_MEMBERS:
                 self.named[member.id] = _Naming("method", name, "", member, context)
             elif member.type in CLASS_FIELDS:
@@ -470,6 +692,14 @@ class _Extractor:
         if value is None or "?" in target or "[" in target or "(" in target:
             return
         self._note_router(target, value)
+        if target.startswith("this.") and target.count(".") == 1 and scope is not None:
+            parent = self.out.symbols[scope].parent  # this.repo = repo, inside a method
+            if self.out.symbols[scope].kind == "method" and parent is not None:
+                type_name = _value_type(value)
+                if value.type == "identifier":
+                    type_name = self.names.lookup(_text(value)) or ""
+                if type_name:
+                    self.out.symbols[parent].attributes.setdefault(target[5:], type_name)
         name = target
         if scope is None and target == "module.exports":
             name = ""
@@ -588,7 +818,10 @@ class _Extractor:
     def _add_call(self, node: Node, target: Node | None, scope: int | None, kind: str) -> None:
         callee = _text(target) if kind == "jsx" else _dotted(target)
         if callee != "?":
-            self.out.calls.append(Call(callee[:MAX_TEXT], _line(node), scope, kind))
+            binding = self.names.lookup(re.split(r"[.(\[]", callee, maxsplit=1)[0])
+            self.out.calls.append(Call(callee[:MAX_TEXT], _line(node), scope, kind, binding))
+        for argument in _arguments(node):
+            self._add_reference(argument, scope)
 
     def _visit_call(self, node: Node, scope: int | None) -> None:
         if (module := _required_module(node)) is not None:
@@ -604,6 +837,8 @@ class _Extractor:
             verb = _text(function.child_by_field_name("property"))
             if verb in VERBS:
                 self.route_calls.append((node, verb))
+            elif verb in ("use", "route"):
+                self.mount_calls.append(node)
 
     def _resolve(self, callee: str) -> str:
         """ "express.Router" -> "express:Router", using this file's imports."""
@@ -621,6 +856,28 @@ class _Extractor:
             created = _dotted(value.child_by_field_name(field_name))
             if framework := ROUTERS.get(self._resolve(created)):
                 self.routers[name] = framework
+                root = not created.endswith("Router") and framework != "koa"
+                self.out.routers[name] = Router(framework, "", root)
+
+    def _add_mounts(self, call: Node) -> None:
+        """app.use("/api", auth, router): any argument may turn out to be a router."""
+        function = _unwrap(call.child_by_field_name("function"))
+        router = _dotted(function.child_by_field_name("object"))
+        verb = _text(function.child_by_field_name("property"))
+        if router not in self.routers or (verb == "route" and self.routers[router] != "hono"):
+            return
+        arguments = _arguments(call)
+        prefix: str | None = ""
+        prefix_name = None
+        if len(arguments) > 1 and arguments[0].type not in FUNCTIONS:
+            prefix = _literal(arguments[0])
+            if prefix is None:
+                prefix_name = _text(arguments[0])[:MAX_TEXT]
+            arguments = arguments[1:]
+        for argument in arguments:
+            target = _dotted(argument)
+            if SIMPLE_NAME.fullmatch(target) or REQUIRED.fullmatch(target):
+                self.out.mounts.append(Mount(router, target, prefix, prefix_name, _line(call)))
 
     def _add_router_route(self, call: Node, verb: str) -> None:
         function = _unwrap(call.child_by_field_name("function"))
@@ -662,7 +919,7 @@ class _Extractor:
         label = "(inline function)" if handler.type in FUNCTIONS else _dotted(handler)[:MAX_TEXT]
         line = _line(_verb_node(call))
         method = "ANY" if verb == "all" else verb.upper()
-        self.out.routes.append(Route(framework, method, "", path, label, None, line))
+        self.out.routes.append(Route(framework, method, "", path, label, None, line, name))
 
     def _add_nest_facts(self, index: int, scope: int | None, decorators: list[Node]) -> None:
         for decorator in decorators:
