@@ -9,6 +9,7 @@ from app.errors import TransientError
 from app.models import (
     AnalysisRun,
     CallSite,
+    Export,
     File,
     FileContent,
     Import,
@@ -124,7 +125,17 @@ def test_delete_removes_everything_even_mid_scan(api, github, queue, db):
     github.on_archive = lambda: api.delete(path)
     execute_run(queue[1], github.client())
     assert api.get(path).status_code == 404
-    for model in (Repository, AnalysisRun, File, FileContent, Symbol, Import, CallSite, Route):
+    for model in (
+        Repository,
+        AnalysisRun,
+        File,
+        FileContent,
+        Symbol,
+        Import,
+        Export,
+        CallSite,
+        Route,
+    ):
         assert db.scalar(select(func.count()).select_from(model)) == 0
 
 
@@ -277,3 +288,25 @@ def test_unfinished_scans_leave_no_partial_results(api, github, queue, db, monke
     execute_run(queue[0], github.client())
     assert get_run(api, run)["status"] == outcome
     assert db.scalar(select(func.count()).select_from(File)) == 0
+
+
+def test_typescript_facts_are_stored(api, github, queue):
+    github.files["web/App.tsx"] = b"""import { load } from "./api"
+export const App = () => <Page onOpen={() => load(new Date())} />
+export * from "./api"
+"""
+    github.files["web/broken.ts"] = b"export const a = = 1\nfunction ok() {}\n"
+    run = start(api, connect(api)).json()
+    execute_run(queue[0], github.client())
+    summary = get_run(api, run)["summary"]
+    assert (summary["files_partial"], summary["exports"]) == (1, 4)
+
+    search = f"/api/v1/analyses/{run['id']}/symbols"
+    [app_symbol] = api.get(search, params={"q": "App"}).json()["items"]
+    assert app_symbol["details"] == {"component": True, "exported": True}
+    calls = api.get(f"/api/v1/symbols/{app_symbol['id']}").json()["calls"]
+    assert [(c["kind"], c["callee"]) for c in calls] == [
+        ("new", "Date"), ("call", "load"), ("jsx", "Page"),
+    ]  # fmt: skip
+    file = api.get(f"/api/v1/files/{app_symbol['file_id']}").json()
+    assert [(e["name"], e["module"]) for e in file["exports"]] == [("App", None), ("*", "./api")]

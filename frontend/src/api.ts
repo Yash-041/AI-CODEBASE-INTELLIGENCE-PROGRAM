@@ -5,7 +5,6 @@ export interface LanguageStats {
   files: number
   bytes: number
   lines: number
-  parser?: 'supported' | 'planned' | null
 }
 
 export interface Summary {
@@ -20,6 +19,7 @@ export interface Summary {
   // Missing on scans made before the parser existed.
   parser_version?: string
   files_parsed?: number
+  files_partial?: number
   files_failed?: number
   symbols?: number
   imports?: number
@@ -57,13 +57,14 @@ export interface CodeSymbol {
   id: string
   file_id: string
   parent_id: string | null
-  kind: 'class' | 'function' | 'method'
+  kind: 'class' | 'function' | 'method' | 'interface' | 'type' | 'enum' | 'namespace'
   name: string
   qualified_name: string
   start_line: number
   end_line: number
   signature: string
   docstring: string | null
+  details: { component?: boolean; exported?: boolean }
 }
 
 export interface SymbolHit extends CodeSymbol {
@@ -71,7 +72,7 @@ export interface SymbolHit extends CodeSymbol {
 }
 
 export interface SymbolDetail extends SymbolHit {
-  calls: { callee: string; line: number }[]
+  calls: { kind: 'call' | 'new' | 'jsx'; callee: string; line: number }[]
 }
 
 export interface Route {
@@ -102,18 +103,19 @@ export interface FileDetail {
   language: string | null
   size: number
   line_count: number | null
-  parse_status: 'parsed' | 'failed' | null
+  parse_status: 'parsed' | 'partial' | 'failed' | null
   parse_error: string | null
   redactions: number
   content: string | null
   symbols: CodeSymbol[]
   imports: { module: string; name: string | null; alias: string | null; level: number; line: number }[]
+  exports: { name: string; local_name: string | null; module: string | null; line: number }[]
   routes: Route[]
 }
 
 export interface TreeNode {
   file_id: string | null
-  parse_status: 'parsed' | 'failed' | null
+  parse_status: 'parsed' | 'partial' | 'failed' | null
   name: string
   path: string
   type: 'directory' | 'file'

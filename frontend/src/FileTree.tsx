@@ -52,6 +52,7 @@ function Leaf({ node }: { node: TreeNode }) {
       ? 'lockfile, not read'
       : [node.language, node.line_count !== null && `${count(node.line_count)} lines`]
           .concat(node.parse_status === 'failed' ? 'could not be parsed' : [])
+          .concat(node.parse_status === 'partial' ? 'partly parsed' : [])
           .filter(Boolean)
           .join(' · ')
   return (

@@ -3,9 +3,9 @@
 Helps developers understand unfamiliar repositories. The code and the relationships extracted from
 it are the evidence; AI only interprets them.
 
-**Status:** Stage 3, Python half. Connect a public GitHub repository, scan it at a pinned commit, then
-browse its files, search classes and functions, and see routes, imports and calls with their source
-lines. JavaScript/TypeScript parsing, the graph and AI come later.
+**Status:** Stage 3 done. Connect a public GitHub repository, scan it at a pinned commit, then
+browse its files, search functions, classes, components and types, and see routes, imports, exports
+and calls with their source lines, for Python and JavaScript/TypeScript. The graph and AI come later.
 
 ## Run it
 
@@ -63,16 +63,26 @@ npm run build
    Partial results of failed or cancelled scans are deleted and never shown.
 5. It marks the run completed, which makes the results visible.
 
-## What the Python parser records
+## What the parsers record
 
-Classes, functions and methods; imports; calls; and FastAPI, Flask and Django routes, all with line
-numbers. See `backend/app/parsers/`; `backend/tests/test_python_parser.py` shows the exact output.
+| | Python | JavaScript / TypeScript |
+|---|---|---|
+| Built on | Python's `ast` | Tree-sitter |
+| Definitions | classes, functions, methods | also interfaces, types, enums, namespaces; React components are marked |
+| Module links | imports | imports, `require`, dynamic `import()`, exports and re-exports |
+| Uses | calls | calls, `new`, and rendered components |
+| Routes | FastAPI, Flask, Django | Express, Fastify, Hono, Koa Router, NestJS, Next.js |
+
+Everything has line numbers. The golden tests in `backend/tests/test_*_parser.py` show exact output.
 
 - Calls are stored as written (`self.repo.find`). Linking them to definitions is the graph's job.
-- A route on a router defined in another file has an unknown framework. Prefixes added by
-  `include_router`, `register_blueprint` or Django's `include` are not applied yet.
-- Routes added without a decorator, such as `add_api_route`, are not detected.
-- A file with a syntax error, including Python 2 code, is reported with the line and still shown.
+- Functions without a name are not listed; their calls belong to the nearest named function.
+- A route on a router defined in another file has an unknown framework. Prefixes added where a router
+  is mounted (`include_router`, `app.use`, Django's `include`) are not applied yet.
+- Routes registered other ways, such as `add_api_route`, are not detected.
+- Code inside `.vue` and `.svelte` files is not parsed.
+- JavaScript with a syntax error is marked partly parsed, and the rest of the file is kept.
+- Python with a syntax error, including Python 2 code, is reported with the line and still shown.
 
 Every skipped file is recorded with a reason. An ignored folder is one entry with a file count.
 

@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
-import { count, lineLink, routePath } from './format'
+import { count, kindLabel, lineLink, routePath } from './format'
 
 export function CodeSearch({ runId }: { runId: string }) {
   const [text, setText] = useState('')
@@ -19,8 +19,8 @@ export function CodeSearch({ runId }: { runId: string }) {
       <input
         type="search"
         className="wide"
-        aria-label="Find a class, function or method"
-        placeholder="Find a class, function or method"
+        aria-label="Find a function, class, component or type"
+        placeholder="Find a function, class, component or type"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
@@ -42,7 +42,7 @@ export function CodeSearch({ runId }: { runId: string }) {
                   <code>{symbol.qualified_name}</code>
                 </Link>{' '}
                 <span className="muted">
-                  {symbol.kind} · {symbol.path}:{symbol.start_line}
+                  {kindLabel(symbol)} · {symbol.path}:{symbol.start_line}
                 </span>
               </li>
             ))}

@@ -208,7 +208,7 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
         <div><dt>Skipped</dt><dd>{count(summary.files_skipped)}</dd></div>
         {summary.parser_version && (
           <>
-            <div><dt>Parsed</dt><dd>{count(summary.files_parsed ?? 0)}</dd></div>
+            <div><dt>Parsed</dt><dd>{count((summary.files_parsed ?? 0) + (summary.files_partial ?? 0))}</dd></div>
             <div><dt>Symbols</dt><dd>{count(summary.symbols ?? 0)}</dd></div>
             <div><dt>Calls</dt><dd>{count(summary.calls ?? 0)}</dd></div>
             <div><dt>Routes</dt><dd>{count(summary.routes ?? 0)}</dd></div>
@@ -242,16 +242,13 @@ function Results({ run, summary }: { run: Analysis; summary: NonNullable<Analysi
               <tbody>
                 {summary.languages.map((language) => (
                   <tr key={language.name}>
-                    <td>{language.name}{language.parser === 'planned' && ' *'}</td>
+                    <td>{language.name}</td>
                     <td>{count(language.files)}</td>
                     <td>{count(language.lines)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {summary.languages.some((language) => language.parser === 'planned') && (
-              <p className="muted">* Not parsed yet; planned.</p>
-            )}
           </section>
           <section className="panel">
             <h2>Why files were skipped</h2>

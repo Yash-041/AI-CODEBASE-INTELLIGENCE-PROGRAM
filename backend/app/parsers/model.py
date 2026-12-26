@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Symbol:
-    kind: str  # class | function | method
+    # class | function | method, and for TypeScript: interface | type | enum | namespace
+    kind: str
     name: str
     qualified_name: str  # within the file, e.g. "Repo.find"
     parent: int | None
@@ -19,8 +20,9 @@ class Symbol:
 
 @dataclass
 class Import:
-    module: str  # "" for "from . import x"
-    name: str | None  # None for "import x"
+    module: str  # "" for Python's "from . import x"
+    # None for the whole module; JavaScript also uses "default" and "*"
+    name: str | None
     alias: str | None
     level: int  # leading dots of a relative import
     line: int
@@ -32,6 +34,17 @@ class Call:
     callee: str  # as written, e.g. "self.repo.find"; not resolved to a definition
     line: int
     scope: int | None
+    kind: str = "call"  # call | new | jsx (a component being rendered)
+
+
+@dataclass
+class Export:
+    """JavaScript only; Python has no export list."""
+
+    name: str  # "*" re-exports everything
+    local_name: str | None
+    module: str | None  # set for re-exports
+    line: int
 
 
 @dataclass
@@ -51,4 +64,6 @@ class ParsedFile:
     imports: list[Import] = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
     routes: list[Route] = field(default_factory=list)
+    exports: list[Export] = field(default_factory=list)
     error: str | None = None
+    partial: bool = False  # there was an error, but the rest of the file was still understood

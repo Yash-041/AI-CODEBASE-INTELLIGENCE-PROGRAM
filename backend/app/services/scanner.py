@@ -18,14 +18,14 @@ from dataclasses import dataclass, field
 
 from app.config import Settings
 from app.errors import AppError, TransientError
-from app.parsers import PARSER_VERSION, PARSERS, PLANNED
+from app.parsers import PARSER_VERSION, PARSERS
 from app.parsers.model import ParsedFile
 from app.services import rules
 from app.services.github import GitHubClient, TreeEntry
 from app.services.redact import redact
 
 SCANNER_VERSION = "2"
-FACTS = ("symbols", "imports", "calls", "routes")
+FACTS = ("symbols", "imports", "exports", "calls", "routes")
 LFS_HEADER = b"version https://git-lfs.github.com/spec/"
 
 # progress(stage, done, total); raises to stop the scan
@@ -133,8 +133,11 @@ def _read_content(
         parser = PARSERS.get(entry.language or "")
         if parser is None:
             return text, None
-        parsed = parser(text)
-        entry.parse_status = "failed" if parsed.error else "parsed"
+        parsed = parser(text, entry.path)
+        if parsed.error is None:
+            entry.parse_status = "parsed"
+        else:
+            entry.parse_status = "partial" if parsed.partial else "failed"
         entry.parse_error = parsed.error
         for kind in FACTS:
             counts[kind] += len(getattr(parsed, kind))
@@ -191,12 +194,6 @@ def _read_archive(
         sink(entry, None, None)
 
 
-def _parser_support(language: str) -> str | None:
-    if language in PARSERS:
-        return "supported"
-    return "planned" if language in PLANNED else None
-
-
 def summarize(entries: list[ManifestEntry], counts: Counter) -> dict:
     by_status: Counter[str] = Counter()
     reasons: Counter[str] = Counter()
@@ -218,11 +215,12 @@ def summarize(entries: list[ManifestEntry], counts: Counter) -> dict:
         "bytes_included": sum(e.size for e in entries if e.status == "included"),
         "skip_reasons": dict(reasons.most_common()),
         "languages": [
-            {"name": name, **stats, "parser": _parser_support(name)}
+            {"name": name, **stats, "parsed": name in PARSERS}
             for name, stats in sorted(languages.items(), key=lambda kv: (-kv[1]["bytes"], kv[0]))
         ],
         "parser_version": PARSER_VERSION,
         "files_parsed": sum(e.parse_status == "parsed" for e in entries),
+        "files_partial": sum(e.parse_status == "partial" for e in entries),
         "files_failed": sum(e.parse_status == "failed" for e in entries),
         "redactions": sum(e.redactions for e in entries),
         **{kind: counts[kind] for kind in FACTS},
@@ -245,6 +243,8 @@ def build_warnings(entries: list[ManifestEntry], settings: Settings) -> list[str
     result = [f"{counts[reason]} {text}" for reason, text in messages.items() if counts[reason]]
     if failed := sum(e.parse_status == "failed" for e in entries):
         result.append(f"{failed} source file(s) could not be parsed. Their text is still shown.")
+    if partial := sum(e.parse_status == "partial" for e in entries):
+        result.append(f"{partial} source file(s) were only partly understood.")
     if hidden := sum(e.redactions for e in entries):
         result.append(f"{hidden} value(s) that look like credentials were hidden in source text.")
     return result

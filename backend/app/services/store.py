@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import delete, func, insert, update
 
 from app.db import new_session
-from app.models import AnalysisRun, CallSite, File, FileContent, Import, Route, Symbol
+from app.models import AnalysisRun, CallSite, Export, File, FileContent, Import, Route, Symbol
 from app.parsers.model import ParsedFile
 from app.services.scanner import ManifestEntry
 
@@ -42,7 +42,7 @@ def discard_results(run_ids: list[uuid.UUID]) -> None:
 
 class ResultWriter:
     # Parents before children, so foreign keys always hold.
-    TABLES = (File, FileContent, Symbol, Import, CallSite, Route)
+    TABLES = (File, FileContent, Symbol, Import, Export, CallSite, Route)
 
     def __init__(self, run_id: uuid.UUID):
         self.run_id = run_id
@@ -82,6 +82,8 @@ class ResultWriter:
             fields = vars(item) | {"id": uuid.uuid4(), "file_id": file_id}
             fields["symbol_id"] = ref(fields.pop("scope"))
             self._add(Import, **fields)
+        for item in parsed.exports:
+            self._add(Export, id=uuid.uuid4(), file_id=file_id, **vars(item))
         for item in parsed.calls:
             fields = vars(item) | {"id": uuid.uuid4(), "file_id": file_id}
             fields["caller_id"] = ref(fields.pop("scope"))

@@ -106,6 +106,7 @@ class SymbolPage(BaseModel):
 
 
 class CallOut(Out):
+    kind: str
     callee: str
     line: int
 
@@ -121,6 +122,13 @@ class ImportOut(Out):
     name: str | None
     alias: str | None
     level: int
+    line: int
+
+
+class ExportOut(Out):
+    name: str
+    local_name: str | None
+    module: str | None
     line: int
 
 
@@ -166,4 +174,5 @@ class FileDetail(FileOut):
     content: str | None
     symbols: list[SymbolOut]
     imports: list[ImportOut]
+    exports: list[ExportOut]
     routes: list[RouteOut]

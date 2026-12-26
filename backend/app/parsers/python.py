@@ -38,7 +38,7 @@ def parse_python(source: str) -> ParsedFile:
 def _dotted(node: ast.AST) -> str:
     """The name being used, as written: "self.repo.find", "build().run", or "?" if unnamed."""
     parts: list[str] = []
-    while True:
+    while len(parts) < 100:
         match node:
             case ast.Attribute(value=value, attr=attr):
                 parts.append("." + attr)
@@ -58,6 +58,8 @@ def _dotted(node: ast.AST) -> str:
             case _:
                 parts.append("?")
                 break
+    else:
+        parts.append("?")
     return "".join(reversed(parts))
 
 

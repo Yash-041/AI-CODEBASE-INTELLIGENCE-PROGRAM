@@ -4,11 +4,20 @@ from fastapi import APIRouter
 from sqlalchemy import select
 
 from app.api.deps import Db, WorkspaceId
-from app.api.schemas import FileDetail, FileOut, ImportOut, RouteOut, SymbolDetail, SymbolOut
+from app.api.schemas import (
+    ExportOut,
+    FileDetail,
+    FileOut,
+    ImportOut,
+    RouteOut,
+    SymbolDetail,
+    SymbolOut,
+)
 from app.errors import not_found
 from app.models import (
     AnalysisRun,
     CallSite,
+    Export,
     File,
     FileContent,
     Import,
@@ -51,6 +60,7 @@ def get_file(file_id: uuid.UUID, db: Db, workspace_id: WorkspaceId) -> FileDetai
             for s in facts(Symbol, Symbol.start_line, Symbol.end_line.desc(), Symbol.id)
         ],
         imports=[ImportOut.model_validate(i) for i in facts(Import, Import.line, Import.id)],
+        exports=[ExportOut.model_validate(e) for e in facts(Export, Export.line, Export.id)],
         routes=[RouteOut.model_validate(r) for r in facts(Route, Route.line, Route.id)],
     )
 

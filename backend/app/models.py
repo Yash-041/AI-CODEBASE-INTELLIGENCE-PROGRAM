@@ -124,7 +124,7 @@ class File(Base):
     line_count: Mapped[int | None]
     blob_sha: Mapped[str | None]
     content_hash: Mapped[str | None]
-    # parsed | failed; empty when no parser supports the language
+    # parsed | partial | failed; empty when no parser supports the language
     parse_status: Mapped[str | None]
     parse_error: Mapped[str | None]
     redactions: Mapped[int] = mapped_column(default=0, server_default="0")
@@ -153,7 +153,8 @@ class Symbol(Base):
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("symbols.id", ondelete="CASCADE"), index=True
     )
-    kind: Mapped[str]  # class | function | method
+    # class | function | method | interface | type | enum | namespace
+    kind: Mapped[str]
     name: Mapped[str]
     qualified_name: Mapped[str]  # within the file
     start_line: Mapped[int]
@@ -179,6 +180,18 @@ class Import(Base):
     line: Mapped[int]
 
 
+class Export(Base):
+    __tablename__ = "exports"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str]
+    local_name: Mapped[str | None]
+    module: Mapped[str | None]
+    line: Mapped[int]
+
+
 class CallSite(Base):
     """A call exactly as written. What it refers to is decided when the graph is built."""
 
@@ -190,6 +203,7 @@ class CallSite(Base):
     caller_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("symbols.id", ondelete="CASCADE"), index=True
     )
+    kind: Mapped[str] = mapped_column(default="call", server_default="call")  # call | new | jsx
     callee: Mapped[str]
     line: Mapped[int]
 

@@ -1,4 +1,4 @@
-import type { Route } from './api'
+import type { CodeSymbol, Route } from './api'
 
 export const count = (n: number) => n.toLocaleString('en')
 
@@ -26,3 +26,6 @@ export const lineLink = (fileId: string, start: number, end = start) =>
 
 export const routePath = (route: Route) =>
   route.path === null ? `${route.prefix} (path is not a literal)` : route.prefix + route.path || '/'
+
+export const kindLabel = (symbol: CodeSymbol) =>
+  symbol.details.component ? 'component' : symbol.kind

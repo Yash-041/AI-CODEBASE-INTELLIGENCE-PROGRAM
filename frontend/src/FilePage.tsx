@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { memo, useEffect, useMemo } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { api, type CodeSymbol, type FileDetail } from './api'
-import { bytes, count, lineLink, reason, routePath } from './format'
+import { bytes, count, kindLabel, lineLink, reason, routePath } from './format'
 
 export function FilePage() {
   const id = useParams().id!
@@ -52,6 +52,11 @@ function FileView({ file }: { file: FileDetail }) {
       </p>
       {file.parse_status === 'failed' && (
         <p className="warning">This file could not be parsed ({file.parse_error}).</p>
+      )}
+      {file.parse_status === 'partial' && (
+        <p className="warning">
+          Part of this file was not understood ({file.parse_error}). Some facts may be missing.
+        </p>
       )}
       {file.redactions > 0 && (
         <p className="warning">
@@ -109,7 +114,7 @@ function SymbolPanel({ symbol }: { symbol: CodeSymbol }) {
       <p><code>{symbol.signature}</code></p>
       {symbol.docstring && <p>{symbol.docstring}</p>}
       <p className="muted">
-        {symbol.kind}, lines {symbol.start_line}–{symbol.end_line}
+        {kindLabel(symbol)}{symbol.details.exported && ', exported'}, lines {symbol.start_line}–{symbol.end_line}
       </p>
       {detail.error && <p className="error" role="alert">{detail.error.message}</p>}
       {!!detail.data?.calls.length && (
@@ -118,7 +123,7 @@ function SymbolPanel({ symbol }: { symbol: CodeSymbol }) {
           <ul className="facts">
             {detail.data.calls.map((call, i) => (
               <li key={i}>
-                <Link to={lineLink(symbol.file_id, call.line)}><code>{call.callee}</code></Link>{' '}
+                <Link to={lineLink(symbol.file_id, call.line)}><code>{callText(call)}</code></Link>{' '}
                 <span className="muted">line {call.line}</span>
               </li>
             ))}
@@ -129,6 +134,9 @@ function SymbolPanel({ symbol }: { symbol: CodeSymbol }) {
   )
 }
 
+const callText = (call: { kind: string; callee: string }) =>
+  call.kind === 'jsx' ? `<${call.callee}>` : call.kind === 'new' ? `new ${call.callee}` : call.callee
+
 function Outline({ file, selectedId }: { file: FileDetail; selectedId?: string }) {
   const depth = new Map<string, number>()
   for (const s of file.symbols) depth.set(s.id, s.parent_id ? (depth.get(s.parent_id) ?? 0) + 1 : 0)
@@ -138,7 +146,7 @@ function Outline({ file, selectedId }: { file: FileDetail; selectedId?: string }
       {file.symbols.length === 0 && (
         <p className="muted">
           {file.parse_status === 'parsed'
-            ? 'No classes or functions in this file.'
+            ? 'No definitions in this file.'
             : 'Not available for this file.'}
         </p>
       )}
@@ -151,7 +159,7 @@ function Outline({ file, selectedId }: { file: FileDetail; selectedId?: string }
             >
               <code>{s.name}</code>
             </Link>{' '}
-            <span className="muted">{s.kind}</span>
+            <span className="muted">{kindLabel(s)}</span>
           </li>
         ))}
       </ul>
@@ -181,6 +189,19 @@ function Outline({ file, selectedId }: { file: FileDetail; selectedId?: string }
                     {item.alias && ` as ${item.alias}`}
                   </code>
                 </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {file.exports.length > 0 && (
+        <details>
+          <summary>{count(file.exports.length)} exports</summary>
+          <ul className="facts">
+            {file.exports.map((item, i) => (
+              <li key={i}>
+                <Link to={lineLink(file.id, item.line)}><code>{item.name}</code></Link>
+                {item.module && <span className="muted"> from {item.module}</span>}
               </li>
             ))}
           </ul>
