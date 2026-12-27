@@ -12,6 +12,7 @@ from app.parsers.model import (
     Export,
     Import,
     Mount,
+    Origins,
     ParsedFile,
     Route,
     Router,
@@ -175,7 +176,7 @@ def _dotted(node: Node | None) -> str:
         elif kind in ("identifier", "this", "super", "import", "type_identifier"):
             parts.append(_text(node))
             break
-        elif kind in ("string", "template_string"):
+        elif kind in ("string", "template_string", "array", "regex", "number"):
             parts.append("''")
             break
         else:
@@ -228,7 +229,7 @@ def _value_type(value: Node | None) -> str:
     return name if SIMPLE_NAME.fullmatch(name) else ""
 
 
-class _Locals:
+class _Locals(Origins):
     """Names bound inside one function (or the module), with their types where stated."""
 
     def __init__(self, owner: Node, parent: _Locals | None):
@@ -236,6 +237,14 @@ class _Locals:
         # None marks a nested function, class or object, which is resolved by name instead.
         self.names: dict[str, str | None] = {}
         self.values: dict[str, str] = {}
+        self.origins: dict[str, str | None] = {}
+        # A function written as an argument gets its own arguments from whoever it is given to.
+        self.caller = ""
+        around = owner.parent
+        if owner.type in FUNCTIONS and around is not None and around.type == "arguments":
+            call = around.parent
+            made = call.child_by_field_name("constructor")  # new Promise((resolve) => ...)
+            self.caller = _dotted(made) + "()" if made is not None else _dotted(call)
         stack: list[Node] = []
         for child in owner.named_children:
             if child.type == "formal_parameters":
@@ -243,6 +252,8 @@ class _Locals:
                     self._add_parameter(parameter)
             elif child.type == "identifier" and owner.type == "arrow_function":
                 self._bind(_text(child), "")  # x => ...
+                if self.caller:
+                    self.came_from(_text(child), self.caller)
             stack.append(child)
         stack.reverse()
         while stack:
@@ -272,6 +283,8 @@ class _Locals:
         simple = pattern.type == "identifier"
         for _, local in _pattern_names(pattern):
             self._bind(local, type_name if simple else "")
+            if self.caller:
+                self.came_from(local, self.caller)
 
     def _add_variable(self, node: Node) -> None:
         pattern, value = node.child_by_field_name("name"), node.child_by_field_name("value")
@@ -287,12 +300,16 @@ class _Locals:
         if pattern.type != "identifier":
             for _, local in _pattern_names(pattern):
                 self._bind(local, "")
+                if value is not None:
+                    self.came_from(local, _dotted(value))
             return
         name = _text(pattern)
         if value is not None and value.type in FUNCTIONS | {"class", "object"}:
             self.names[name] = None
             return
         self._bind(name, _type_name(node.child_by_field_name("type")) or _value_type(value))
+        if value is not None and value.type not in ("null", "undefined"):
+            self.came_from(name, _dotted(value))
         if (text := _literal(value)) is not None:
             self.values[name] = text
 
@@ -414,7 +431,7 @@ class _Extractor:
             r for r in self.out.references if r.callee.partition(".")[0] in known
         ]
         self.out.variables = {
-            name: Variable(type_name, module.values.get(name))
+            name: Variable(type_name or module.binding(name) or "", module.values.get(name))
             for name, type_name in module.names.items()
             if type_name is not None
         }
@@ -757,6 +774,9 @@ class _Extractor:
 
     def _export_object(self, value: Node, node: Node) -> None:
         """module.exports = value"""
+        if value.type == "call_expression" and (module := _required_module(value)) is not None:
+            self._add_export("module.exports", "*", module, node)
+            return
         if value.type != "object":
             local = _text(value) if value.type == "identifier" else "module.exports"
             self._add_export("module.exports", local, None, node)
@@ -818,7 +838,7 @@ class _Extractor:
     def _add_call(self, node: Node, target: Node | None, scope: int | None, kind: str) -> None:
         callee = _text(target) if kind == "jsx" else _dotted(target)
         if callee != "?":
-            binding = self.names.lookup(re.split(r"[.(\[]", callee, maxsplit=1)[0])
+            binding = self.names.binding(re.split(r"[.(\[]", callee, maxsplit=1)[0])
             self.out.calls.append(Call(callee[:MAX_TEXT], _line(node), scope, kind, binding))
         for argument in _arguments(node):
             self._add_reference(argument, scope)

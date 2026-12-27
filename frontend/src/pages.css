@@ -352,6 +352,8 @@ input.slim { flex: none; width: auto; height: 28px; margin: 0 12px 8px; padding:
 .outline a { min-width: 0; color: var(--text); }
 .outline a[aria-current] { color: var(--accent); }
 .inspector details > summary { cursor: pointer; }
+.told-before { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.told-before > summary { font-weight: 600; }
 
 /* Assistant */
 .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px; }
@@ -366,6 +368,7 @@ input.slim { flex: none; width: auto; height: 28px; margin: 0 12px 8px; padding:
 .word { animation: word 350ms var(--ease) both; }
 @keyframes word { from { opacity: 0; filter: blur(1px); } }
 .turn-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.turn-foot a.button { display: inline-flex; }
 .turn-foot .button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 26px; }
 .snippet { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .snippet figcaption { display: flex; justify-content: space-between; align-items: center; height: 36px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px; }

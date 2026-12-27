@@ -5,7 +5,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -102,6 +102,25 @@ class ProgressReporter:
             db.commit()
 
 
+def prune(repository_id: uuid.UUID | None = None) -> int:
+    """Delete completed scans beyond the newest few of each branch. Everything that was read from
+    the code goes with them; AI answers belong to the repository and stay."""
+    age = func.row_number().over(
+        partition_by=(AnalysisRun.repository_id, AnalysisRun.ref),
+        order_by=(AnalysisRun.created_at.desc(), AnalysisRun.id),
+    )
+    ranked = select(AnalysisRun.id, age.label("age")).where(AnalysisRun.status == "completed")
+    if repository_id:
+        ranked = ranked.where(AnalysisRun.repository_id == repository_id)
+    ranked = ranked.subquery()
+    with new_session() as db:
+        old = db.scalars(select(ranked.c.id).where(ranked.c.age > get_settings().kept_scans)).all()
+        for run_id in old:  # one at a time, so no transaction gets large
+            db.execute(delete(AnalysisRun).where(AnalysisRun.id == run_id))
+            db.commit()
+    return len(old)
+
+
 def _build_graph(run_id: uuid.UUID, summary: dict, progress: ProgressReporter) -> dict:
     total = summary["files_included"]
     with new_session() as db:
@@ -155,6 +174,10 @@ def execute_run(run_id: uuid.UUID, github: GitHubClient | None = None) -> None:
             )
             db.commit()
         log.info("run %s completed", run_id)
+        try:
+            prune(claimed.repository_id)
+        except Exception:  # the scan itself is fine, and the next one tries again
+            log.exception("old scans of run %s could not be deleted", run_id)
     except ScanStopped, IntegrityError:
         discard_results([run_id])
         _update_scanning(run_id, status="cancelled", stage=None, completed_at=_now())

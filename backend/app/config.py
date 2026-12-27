@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     stale_run_seconds: int = 900
     max_active_runs: int = 3
     max_scan_attempts: int = 3
+    kept_scans: int = Field(2, ge=1)  # completed scans of each branch; older ones are deleted
 
     # Added to the built-in ignore rules, e.g. EXTRA_IGNORED_DIRS='["fixtures"]'
     extra_ignored_dirs: list[str] = []

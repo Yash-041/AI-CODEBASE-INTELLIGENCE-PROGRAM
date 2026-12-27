@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, FileCode, Square } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, FileCode, Route, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AiText } from './Ai'
-import { api, type AiAnswer, type Analysis, type Repository } from './api'
-import { aiPlain } from './threads'
+import { api, type Analysis, type Repository } from './api'
+import { aiPlain, flowQuestion, talkKey, type Talk } from './threads'
 import { ask, suggestions, type Block } from './ask'
 import { lineLink, sourceLink } from './format'
+import { kept, useKept } from './kept'
 import { seen } from './motion'
 import { NeedsScan } from './NeedsScan'
 import { Pieces, type Line } from './Rich'
@@ -23,10 +24,6 @@ const EXAMPLES = [
   'Where is the database connection configured?',
 ]
 
-interface Turn { id: number; question: string; ai?: AiAnswer; blocks: Block[]; doing: string | null; follow: string[]; error?: string }
-// Conversations stay while the app is open, one for each scan.
-const threads = new Map<string, Turn[]>()
-
 export default function AssistantPage() {
   return <NeedsScan>{(run, repo, to) => <Chat key={run.id} run={run} repo={repo} to={to} />}</NeedsScan>
 }
@@ -34,10 +31,9 @@ export default function AssistantPage() {
 function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section?: string, query?: string) => string }) {
   const client = useQueryClient()
   const [params, setParams] = useSearchParams()
-  const [turns, setTurns] = useState<Turn[]>(threads.get(run.id) ?? [])
+  const [turns, save] = useKept<Talk[]>(talkKey(run.id), () => [])
   const [text, setText] = useState('')
   const [picked, setPicked] = useState<number | null>(null)
-  const current = useRef(0) // the answer being written; another number stops it
   const end = useRef<HTMLDivElement>(null)
   const ideas = useQuery({ queryKey: ['suggestions', run.id], queryFn: () => suggestions({ client, run }), staleTime: Infinity })
   const busy = turns.at(-1)?.doing != null
@@ -45,17 +41,13 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
   const [wanted, setWanted] = useState(localStorage.getItem('codereveal:ai') !== 'off')
   const useAi = !!ai.data?.enabled && wanted
 
-  const save = (update: (old: Turn[]) => Turn[]) =>
-    setTurns((old) => {
-      const next = update(old)
-      threads.set(run.id, next)
-      return next
-    })
+  // An answer goes on when another page is opened, and is here on the way back.
   const send = async (question: string) => {
-    if (!question.trim() || busy) return
+    const now = () => kept<Talk[]>(talkKey(run.id)) ?? []
+    if (!question.trim() || now().at(-1)?.doing != null) return
     const id = Date.now()
-    current.current = id
-    const change = (part: (t: Turn) => Partial<Turn>) => save((old) => old.map((t) => (t.id === id ? { ...t, ...part(t) } : t)))
+    const stopped = () => now().find((t) => t.id === id)?.doing == null
+    const change = (part: (t: Talk) => Partial<Talk>) => save((old) => old.map((t) => (t.id === id ? { ...t, ...part(t) } : t)))
     save((old) => [...old, { id, question: question.trim(), blocks: [], doing: 'Looking it up', follow: [] }])
     setText('')
     setPicked(null)
@@ -72,18 +64,18 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
         .map((t) => ({ question: t.question.slice(0, 1000), answer: aiPlain(t.ai!).slice(0, 1500) }))
       try {
         const answer = await api.question(run.id, { question: question.trim().slice(0, 1000), file_id: fileId, history })
-        if (current.current !== id) return
+        if (stopped()) return
         if (answer.found) return change(() => ({ ai: answer, follow: answer.next_questions, doing: null }))
         change(() => ({ blocks: [{ type: 'text', line: ['The AI found no answer in this repository. This is what the scan has:'] }] }))
       } catch (error) {
-        if (current.current !== id) return
+        if (stopped()) return
         change(() => ({ error: `${(error as Error).message} This answer is looked up in the scan instead.` }))
       }
       change(() => ({ doing: 'Looking it up' }))
     }
     try {
       for await (const { doing, block, follow } of ask(question, { client, run, repo: repo.name, fileId, to })) {
-        if (current.current !== id) break
+        if (stopped()) break
         change((t) => ({ ...(doing && { doing }), ...(block && { blocks: [...t.blocks, block] }), ...(follow && { follow }) }))
       }
     } catch (error) {
@@ -103,7 +95,6 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
     }, { replace: true })
     void send(asked) // oxlint-disable-line react/set-state-in-effect -- the address starts it
   }, [asked]) // oxlint-disable-line react-hooks/exhaustive-deps -- once for each address
-  useEffect(() => () => void (current.current = 0), [])
   const last = turns.at(-1)
   useEffect(() => {
     if (last) end.current?.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
@@ -136,7 +127,7 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
             {turns.map((turn) => (
               <Answer
                 key={turn.id} turn={turn} current={turn === shown && turns.length > 1} onPick={() => setPicked(turn.id)}
-                onAsk={send} last={turn === last}
+                onAsk={send} last={turn === last} flow={to('flows', new URLSearchParams({ ask: flowQuestion(turn.question) }).toString())}
               />
             ))}
             <div ref={end} />
@@ -161,10 +152,7 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
             {busy ? (
               <button
                 type="button" className="button primary round" aria-label="Stop"
-                onClick={() => {
-                  current.current = 0
-                  save((old) => old.map((t) => ({ ...t, doing: null })))
-                }}
+                onClick={() => save((old) => old.map((t) => ({ ...t, doing: null })))}
               ><Square aria-hidden="true" /></button>
             ) : (
               <button className="button primary round" aria-label="Ask" disabled={!text.trim()}><ArrowUp aria-hidden="true" /></button>
@@ -201,10 +189,11 @@ const plain = (blocks: Block[]) =>
     return ''
   }).filter(Boolean).join('\n\n')
 
-function Answer({ turn, current, last, onPick, onAsk }: {
-  turn: Turn
+function Answer({ turn, current, last, flow, onPick, onAsk }: {
+  turn: Talk
   current: boolean
   last: boolean
+  flow: string
   onPick: () => void
   onAsk: (q: string) => void
 }) {
@@ -222,6 +211,7 @@ function Answer({ turn, current, last, onPick, onAsk }: {
       {turn.doing === null && (
         <div className="turn-foot fresh">
           {(turn.ai || turn.blocks.length > 0) && <CopyButton text={turn.ai ? aiPlain(turn.ai) : plain(turn.blocks)} label="Copy the answer" />}
+          {turn.ai && <Link className="button small" to={flow} title="Opens the flow with this answer next to it"><Route aria-hidden="true" />Show as a diagram</Link>}
           {turn.follow.filter((f, i, all) => all.indexOf(f) === i).slice(0, 3).map((f) => (
             <button
               key={f} className="button small" onClick={(event) => {
@@ -245,7 +235,7 @@ function BlockView({ block, stream }: { block: Block; stream: boolean }) {
 }
 
 /** Every piece of code that an answer rests on. */
-function Sources({ turn }: { turn?: Turn }) {
+function Sources({ turn }: { turn?: Talk }) {
   const lines = turn?.blocks.flatMap((b) => (b.type === 'text' ? [b.line] : b.type === 'list' ? b.items : [])) ?? []
   const links = new Map(lines.flat().flatMap((p) => (typeof p !== 'string' && p.to?.startsWith('/files/') ? [[p.to, p.code] as const] : [])))
   for (const b of turn?.blocks ?? []) if (b.type === 'code') links.set(lineLink(b.fileId, b.start, b.start + b.lines.length - 1), `${b.path}:${b.start}`)

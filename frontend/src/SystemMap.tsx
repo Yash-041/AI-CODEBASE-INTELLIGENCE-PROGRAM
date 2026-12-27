@@ -34,7 +34,7 @@ export function SystemMap({ run, to }: { run: Analysis; to: To }) {
   return (
     <>
       {story && <p className="purpose fresh">{story.purpose}</p>}
-      <Picture view={view} to={to} ask={<Ask write={write} empty={!!write.data && !write.data.story} />} />
+      <Picture runId={run.id} view={view} to={to} ask={<Ask write={write} empty={!!write.data && !write.data.story} />} />
       {!!story?.features.length && (
         <section className="features fresh">
           <div className="section-head"><h2>What it can do</h2><span className="muted">Pick one and the AI follows it through the code</span></div>
@@ -91,14 +91,14 @@ function wayThrough({ parts, links }: SystemView) {
   return { order, parent, visitor: pages.length > 0 }
 }
 
-function Picture({ view, to, ask }: { view: SystemView; to: To; ask: React.ReactNode }) {
+function Picture({ runId, view, to, ask }: { runId: string; view: SystemView; to: To; ask: React.ReactNode }) {
   const { story } = view
   const { order, parent, visitor } = useMemo(() => wayThrough(view), [view])
   const toldOf = (key: string) => story?.parts.find((p) => p.part === key)
   const times = useMemo(
     () => [4500, ...order.map((p) => pause(story?.parts.find((t) => t.part === p.key)?.text ?? ''))], [order, story],
   )
-  const tour = useTour(times, false)
+  const tour = useTour(`system ${runId}`, times, false)
   const panel = usePane('system-explanation', 'right')
   const { at, go } = tour
   const now = at ? order[at - 1] : null

@@ -55,8 +55,14 @@ uv run pytest        # needs Postgres running; uses its own codeintel_test datab
 uv run ruff check .
 cd ../frontend
 npm run lint
+npm test
 npm run build
+npm run e2e          # browser tests in Chrome; set BROWSER=msedge to use Edge
 ```
+
+The browser tests start their own API on port 8011 with a separate `codeintel_e2e` database, a made-up
+repository and a stand-in for the AI, so they touch neither your scans nor your AI limit. GitHub
+Actions runs all of this on every push to `main` and on pull requests (`.github/workflows/ci.yml`).
 
 ## How a scan works
 
@@ -104,7 +110,9 @@ or `X()`. A method is never matched by its name alone. Every call ends up in one
 
 - **resolved**: linked to a definition, with the source line, the rule used and a confidence. The
   confidence ranks rules by how direct their evidence is; it is not a measured probability.
-- **external**: goes to a package or built-in outside the repository.
+- **external**: goes to a package or built-in outside the repository. This includes values that came
+  from one, such as `db.query(User).first()` or React's `setName`, and methods of lists and strings.
+  If the repository has a function of the same name, the call stays unresolved instead.
 - **unresolved**: the source alone does not say, and the reason is stored.
 
 Routes get their full paths, including prefixes from `include_router`, `app.use`, Django's `include`
@@ -114,9 +122,12 @@ and so on. A path is marked incomplete when part of it is only known at run time
 `axios`, `client.get("/x")` and generated clients. It is never certain, and only made when exactly one
 route fits. Requests sent through a wrapper of the project's own, such as `request("/x")`, are missed.
 
+In CommonJS files, `module.exports`, `exports.x`, `require("./x")` and methods added to an exported
+object (`app.start = function () { this.configure() }`) are followed too.
+
 Not linked: callbacks received as parameters, values returned by functions without a stated class,
 methods of interfaces and object types, and constants that hold a function made by another call, such
-as `memo(Page)` or `throttle(save)`.
+as `memo(Page)` or `throttle(save)`: these count as external or unresolved.
 
 | Endpoint (under `/api/v1`) | Gives |
 |---|---|
@@ -252,10 +263,13 @@ typeface is [Geist](https://vercel.com/font) (OFL).
   Words with no counterpart in the code are missed. Folders are explained through questions only.
 - AI endpoints have no limit of their own for each user yet; the model service's limit applies.
 - Impact analysis treats dependencies as context (**What it relies on**), separate from affected callers.
+- The two newest completed scans of each branch are kept (`KEPT_SCANS`). Older ones are deleted when a scan finishes,
+  and links to their files stop working. AI answers stay.
 - `files` has no `workspace_id` yet; access is checked through its run and repository.
 - The graph uses a general `nodes` table. Unresolved references stay with the calls and imports.
-- Source text is stored per scan after secret redaction. Redaction matches known patterns, so treat
-  it as a safety net, not a guarantee.
+- Source text is stored per scan after secret redaction. Redaction matches known patterns: token
+  formats, quoted values in code, and bare ones in settings files, which code never has. Passphrases with spaces and
+  secrets under ordinary names are missed, so treat it as a safety net, not a guarantee.
 
 The Docker project and the database keep their first names, `codebase-intelligence` and `codeintel`, so
 existing scans stay available.

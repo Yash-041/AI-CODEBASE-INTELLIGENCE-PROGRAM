@@ -4,7 +4,17 @@ import ast
 import re
 import warnings
 
-from app.parsers.model import Call, Import, Mount, ParsedFile, Route, Router, Symbol, Variable
+from app.parsers.model import (
+    Call,
+    Import,
+    Mount,
+    Origins,
+    ParsedFile,
+    Route,
+    Router,
+    Symbol,
+    Variable,
+)
 
 MAX_TEXT = 500
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
@@ -55,7 +65,11 @@ def _dotted(node: ast.AST) -> str:
             case ast.Name(id=name):
                 parts.append(name)
                 break
-            case ast.Constant(value=str()) | ast.JoinedStr():
+            case (
+                ast.Constant(value=str() | bytes() | int() | float())
+                | ast.JoinedStr() | ast.List() | ast.Dict() | ast.Set() | ast.Tuple()
+                | ast.ListComp() | ast.DictComp() | ast.SetComp()
+            ):  # fmt: skip
                 parts.append("''")
                 break
             case _:
@@ -110,7 +124,7 @@ def _value_type(node: ast.AST | None) -> str:
     return ""
 
 
-class _Locals:
+class _Locals(Origins):
     """Names bound inside one function (or module), with their types where the code says so."""
 
     def __init__(self, owner: ast.AST, parent: _Locals | None, is_method: bool):
@@ -118,6 +132,7 @@ class _Locals:
         # None marks a nested def, class or import, which is resolved by name instead.
         self.names: dict[str, str | None] = {}
         self.values: dict[str, str] = {}
+        self.origins: dict[str, str | None] = {}
         if arguments := getattr(owner, "args", None):
             self._add_arguments(arguments, is_method)
         body = owner.body if isinstance(owner.body, list) else [owner.body]
@@ -139,6 +154,7 @@ class _Locals:
                     released.update(names)
                 case ast.Assign(targets=[ast.Name(id=name)], value=value):
                     self._bind(name, _value_type(value))
+                    self._came(node.targets[0], value)
                     if (text := _literal(value)) is not None:
                         self.values[name] = text
                     stack.append(value)
@@ -148,13 +164,33 @@ class _Locals:
                     if (text := _literal(value)) is not None:
                         self.values[name] = text
                     if value is not None:
+                        self._came(node.target, value)
                         stack.append(value)
                     continue
+                case ast.Assign(targets=[ast.Tuple() as target], value=value):
+                    self._came(target, value)
+                case ast.withitem(context_expr=value, optional_vars=ast.expr() as target):
+                    self._came(target, value)
+                case (
+                    ast.For(target=target, iter=value)
+                    | ast.AsyncFor(target=target, iter=value)
+                    | ast.comprehension(target=target, iter=value)
+                ):
+                    self._came(target, value, "[]")
                 case ast.Name(id=name, ctx=ast.Store()) | ast.ExceptHandler(name=str(name)):
                     self._bind(name, "")
             stack.extend(ast.iter_child_nodes(node))
         for name in released:
             self.names.pop(name, None)
+
+    def _came(self, target: ast.expr, value: ast.expr, suffix: str = "") -> None:
+        if isinstance(value, ast.Await):
+            value = value.value
+        if isinstance(value, ast.Constant) and value.value is None:
+            return
+        for name in target.elts if isinstance(target, ast.Tuple) else [target]:
+            if isinstance(name, ast.Name):
+                self.came_from(name.id, _dotted(value) + suffix)
 
     def _add_arguments(self, arguments: ast.arguments, is_method: bool) -> None:
         named = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
@@ -223,7 +259,7 @@ class _Extractor:
                 case ast.Call():
                     callee = _dotted(node.func)
                     if callee != "?":
-                        binding = names.lookup(re.split(r"[.(\[]", callee, maxsplit=1)[0])
+                        binding = names.binding(re.split(r"[.(\[]", callee, maxsplit=1)[0])
                         self.out.calls.append(
                             Call(callee[:MAX_TEXT], node.lineno, scope, binding=binding)
                         )
@@ -238,7 +274,7 @@ class _Extractor:
             r for r in self.out.references if r.callee.partition(".")[0] in known
         ]
         self.out.variables = {
-            name: Variable(type_name, module.values.get(name))
+            name: Variable(type_name or module.binding(name) or "", module.values.get(name))
             for name, type_name in module.names.items()
             if type_name is not None
         }

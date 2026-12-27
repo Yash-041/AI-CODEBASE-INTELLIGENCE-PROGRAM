@@ -599,3 +599,103 @@ def test_packages_and_activity(build, api):
         "a.py": (2, 1),
         "b.py": (1, 0),
     }
+
+
+def test_calls_that_go_outside(build, db):
+    build(
+        files={
+            "package.json": '{"dependencies": {"react": "19", "shop": "1"}}',
+            "web/page.tsx": """
+                import { useState } from "react"
+                import { open } from "shop"
+                export function Page({ onClose }) {
+                  const [name, setName] = useState("")
+                  const cart = open("x")
+                  const parts = []
+                  setName(name.trim())
+                  parts.push(1)
+                  cart.add(2)
+                  cart.checkout()
+                  open("y").then((order) => order.print())
+                  onClose()
+                }
+            """,
+            "web/own.ts": "export const own = { checkout() {} }\nexport function setName() {}\n",
+            "web/page.test.ts": 'describe("page", () => { expect(1).toBe(1) })',
+            "app/__init__.py": "",
+            "app/db.py": "from sqlalchemy.orm import sessionmaker\nmake = sessionmaker()\n",
+            "app/jobs.py": """
+                from sqlalchemy.orm import Session
+                from app.db import make
+
+                class User:
+                    def check(self): ...
+
+                def run(db: Session):
+                    rows = db.query(User).filter().all()
+                    rows.sort()
+                    ", ".join(rows)
+                    make()
+                    db.query(User).one().check()
+            """,
+        }
+    )
+    found = {callee: outcome for (callee, _), outcome in calls(db).items()}
+    react, shop, database = ("external", "react"), ("external", "shop"), ("external", "sqlalchemy")
+    assert found["setName"] == react  # although another file has a function of this name
+    assert found["cart.add"] == found["open().then"] == found["order.print"] == shop
+    assert found["parts.push"] == ("external", "globals")
+    assert found["describe"] == found["expect().toBe"] == ("external", "test framework")
+    assert found["db.query().filter().all"] == found["make"] == database
+    assert found["rows.sort"] == database
+    assert found["''.join"] == ("external", "builtins")
+    # The repository has methods with these names, so they may be meant.
+    assert found["cart.checkout"][0] == found["db.query().one().check"][0] == "unresolved"
+    assert found["onClose"] == ("unresolved", "local_variable")
+
+
+def test_commonjs_objects(build, db):
+    build(
+        files={
+            "index.js": "module.exports = require('./lib/main')",
+            "lib/main.js": """
+                exports = module.exports = create
+                function create() {}
+                exports.helper = helper
+                function helper() {}
+            """,
+            "lib/app.js": """
+                var app = module.exports = {}
+                app.start = function start() { this.configure(); this.missing() }
+                app.configure = function configure() {}
+            """,
+            "use.js": "const main = require('./'); main(); main.helper()",
+        }
+    )
+    found = links(db, "CALLS")
+    assert ("use.js", "CALLS", "create") in found and ("use.js", "CALLS", "helper") in found
+    assert found["app.start", "CALLS", "app.configure"][0] == "same_object"
+    assert calls(db)["this.missing", 2][0] == "unresolved"
+
+
+def test_a_variable_made_from_itself(build, db):
+    build(
+        files={
+            "a.py": """
+                def run(a, b):
+                    a = a.go()
+                    b = a.go()
+                    a = b.go()
+                    a.finish_it()
+            """,
+            "b.js": """
+                function run(a) {
+                  let b = a.x()
+                  a = b.y()
+                  b = a.z()
+                  b.finish_it()
+                }
+            """,
+        }
+    )
+    assert {outcome[0] for outcome in calls(db).values()} == {"unresolved"}

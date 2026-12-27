@@ -123,7 +123,8 @@ export function LandingPage() {
         <dl className="landing-list cascade" ref={seen}>
           <div><dt>Reads in depth</dt><dd>Python, JavaScript and TypeScript, including React components</dd></div>
           <div><dt>Finds routes in</dt><dd>FastAPI, Flask, Django, Express, Fastify, Hono, Koa, NestJS and Next.js</dd></div>
-          <div><dt>Never does</dt><dd>Run the repository’s code, or keep values that look like credentials</dd></div>
+          <div><dt>Never does</dt><dd>Run the repository’s code</dd></div>
+          <div><dt>Hides</dt><dd>Passwords, keys and tokens that it recognizes. That is a safety net, not a guarantee</dd></div>
           <div><dt>Works with</dt><dd>Public repositories on github.com, up to 20,000 files</dd></div>
         </dl>
       </section>

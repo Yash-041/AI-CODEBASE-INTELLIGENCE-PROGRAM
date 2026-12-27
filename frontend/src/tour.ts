@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Place } from './api'
+import { kept, useKept } from './kept'
 
 /** The name and colour of each kind of part, in a flow and in the whole system. */
 export const PARTS: Record<Place, [name: string, colour: string]> = {
@@ -18,13 +19,13 @@ export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 export const pause = (text: string) => Math.min(9000, 2200 + text.length * 32)
 const SPEEDS = [1, 1.5, 2, 0.5]
 
-/** Goes through steps by itself. `times` says how long each one stays, and must keep its identity. */
-export function useTour(times: number[], start: boolean) {
+/** Goes through steps by itself. `times` says how long each one stays, and must keep its identity. The place is kept under `name`. */
+export function useTour(name: string, times: number[], start: boolean) {
   const last = times.length - 1
-  const [at, setAt] = useState(0)
-  const [seen, setSeen] = useState(0) // the furthest step so far
-  if (at > seen) setSeen(at)
-  const [playing, setPlaying] = useState(start)
+  const key = `tour ${name}`
+  const [playing, setPlaying] = useState(() => start && !kept(key))
+  const [{ at, seen }, setPlace] = useKept(key, () => ({ at: 0, seen: 0 })) // seen: the furthest step so far
+  const setAt = useCallback((to: number) => setPlace((old) => ({ at: to, seen: Math.max(old.seen, to) })), [setPlace])
   const [speed, setSpeed] = useState(1)
 
   // The bar of the step on show fills while it plays, and the next step starts when it is full.
@@ -38,7 +39,7 @@ export function useTour(times: number[], start: boolean) {
     run.onfinish = () => (at < last ? setAt(at + 1) : setPlaying(false))
     clock.current = run
     return () => run.cancel()
-  }, [at, last, times])
+  }, [at, last, times, setAt])
   useEffect(() => {
     const run = clock.current!
     run.playbackRate = speed
@@ -48,15 +49,14 @@ export function useTour(times: number[], start: boolean) {
   const go = useCallback((to: number) => {
     setPlaying(false)
     setAt(Math.max(0, Math.min(last, to)))
-  }, [last])
+  }, [last, setAt])
   const over = !playing && at === last
   const toggle = useCallback(() => {
     if (over) {
-      setAt(0)
-      setSeen(0)
+      setPlace(() => ({ at: 0, seen: 0 }))
     }
     setPlaying(!playing)
-  }, [over, playing])
+  }, [over, playing, setPlace])
   return {
     at, last, seen, playing, over, speed, bar, go, toggle, stop: () => setPlaying(false),
     faster: () => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]),

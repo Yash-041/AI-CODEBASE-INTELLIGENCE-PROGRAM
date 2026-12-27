@@ -2,7 +2,7 @@
 
 import os
 
-TEST_DB = "codeintel_test"
+TEST_DB = os.environ.get("TEST_DB", "codeintel_test")
 BASE = "postgresql+psycopg://codeintel:codeintel@127.0.0.1:5440"
 os.environ["DATABASE_URL"] = f"{BASE}/{TEST_DB}"
 os.environ["GITHUB_TOKEN"] = ""
@@ -115,8 +115,11 @@ def github() -> FakeGitHub:
     return FakeGitHub()
 
 
-@pytest.fixture(scope="session")
-def database():
+def fresh_database() -> Config:
+    """An empty test database. Refuses to go on if the app would use any other one."""
+    used = get_engine().url.database
+    if used != TEST_DB or TEST_DB == "codeintel" or not TEST_DB.startswith("codeintel_"):
+        raise RuntimeError(f"The app is set to use {used!r}, not the test database {TEST_DB!r}.")
     admin = create_engine(f"{BASE}/codeintel", isolation_level="AUTOCOMMIT")
     with admin.connect() as connection:
         connection.execute(text(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)"))
@@ -124,7 +127,12 @@ def database():
     admin.dispose()
     config = Config(Path(__file__).parents[1] / "alembic.ini")
     command.upgrade(config, "head")
-    yield config
+    return config
+
+
+@pytest.fixture(scope="session")
+def database():
+    yield fresh_database()
     get_engine().dispose()
 
 

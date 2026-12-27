@@ -3,12 +3,16 @@
 A link is made only when the code itself says what the target is: a definition in scope, an import,
 or a variable whose type is written down. Anything else is left unresolved with a reason. Method
 names are never matched on their own, because `item.save()` could be any `save`.
+
+A call on a value that came from outside, or of a method that every string or list has, goes outside
+as well. That is only said when nothing in the repository has the name of the method.
 """
 
 import builtins
 import re
 from dataclasses import dataclass
 
+from app.architecture.classify import is_test
 from app.graph.index import ImportFact, Index, SourceFile, Sym
 from app.graph.modules import External, ModuleFinder, Package
 
@@ -30,6 +34,37 @@ SCRIPT_GLOBALS = frozenset(
     "Uint8ClampedArray Uint16Array Uint32Array Int8Array Int16Array Int32Array Float32Array "
     "Float64Array BigInt64Array Iterator module exports global".split()
 )
+
+PYTHON_METHODS = frozenset(
+    name
+    for kind in (str, bytes, int, float, list, tuple, dict, set, Exception, re.Pattern, re.Match)
+    for name in dir(kind)
+    if not name.startswith("_")
+) | {"group", "groups", "groupdict", "span"}
+SCRIPT_METHODS = frozenset(
+    "at charAt charCodeAt codePointAt concat copyWithin endsWith entries every fill filter find "
+    "findIndex findLast findLastIndex flat flatMap forEach includes indexOf join keys lastIndexOf "
+    "localeCompare map match matchAll normalize padEnd padStart pop push reduce reduceRight repeat "
+    "replace replaceAll reverse search shift slice some sort splice split startsWith substring "
+    "substr test toFixed toLocaleDateString toLocaleString toLocaleTimeString toLowerCase "
+    "toPrecision toReversed toSorted toSpliced toString toUpperCase trim trimEnd trimStart unshift "
+    "values valueOf exec hasOwnProperty getTime toISOString toDateString getFullYear getMonth "
+    "getDate getHours getMinutes then catch finally call apply bind has clear "
+    "addEventListener removeEventListener dispatchEvent preventDefault stopPropagation "
+    "appendChild removeChild replaceChildren replaceWith insertBefore cloneNode closest contains "
+    "querySelector querySelectorAll getAttribute setAttribute removeAttribute hasAttribute "
+    "getBoundingClientRect scrollIntoView scrollTo getContext getPropertyValue setProperty "
+    "removeProperty requestSubmit showModal".split()
+)
+TEST_GLOBALS = frozenset(
+    "describe context suite it test specify expect assert before after beforeEach afterEach "
+    "beforeAll afterAll jest vi cy".split()
+)
+# What these return is made by React, whatever name it is given: const [open, setOpen] = ...
+REACT_STATE = re.compile(
+    r"(?:React\.)?use(?:State|Reducer|Transition|Optimistic|ActionState|FormState)\(\)"
+)
+ROOT = re.compile(r"require\('[^']*'\)(?:\.[\w$]+)*|[\w$]+(?:\.#?[\w$]+)*")
 
 
 @dataclass(frozen=True)
@@ -69,6 +104,12 @@ class Resolver:
     def __init__(self, index: Index):
         self.finder = ModuleFinder(index)
         self.exports: dict[tuple[SourceFile, str], Link | None] = {}
+        # Names that a call may mean, for Python (True) and for the rest (False).
+        self.own_names: dict[bool, set[str]] = {True: set(), False: set()}
+        for file in index.files.values():
+            names = self.own_names[file.language == "Python"]
+            names.update(s.name for s in file.symbols)
+            names.update(file.facts.get("variables", ()))
 
     # ---- entry point
 
@@ -81,6 +122,67 @@ class Resolver:
         line: int = 0,
     ) -> Link | Unresolved:
         """`line` is where the name is used. Without it, names inside blocks are not seen."""
+        from_value = binding is not None and binding.startswith("=")
+        found = self._resolve(file, scope, name, "" if from_value else binding, line)
+        if isinstance(found, Link):
+            return found
+        return self._outside(file, scope, name, binding, line) or found
+
+    def _outside(
+        self, file: SourceFile, scope: Sym | None, name: str, binding: str | None, line: int
+    ) -> Link | None:
+        """A link out of the repository for a call that has no other target."""
+        python = file.language == "Python"
+        last = name.rpartition(".")[2]
+        is_method = "." in name
+        own = not re.fullmatch(r"[\w$]+", last) or last in self.own_names[python]
+        builtin = is_method and last in (PYTHON_METHODS if python else SCRIPT_METHODS)
+        built_in = Link(External("builtins" if python else "globals", "builtin"), 0.8, "builtin")
+
+        head = re.split(r"[.(\[]", name, maxsplit=1)[0]
+        value = name  # with the local variable replaced by where it came from
+        if binding:
+            value = (binding[1:] if binding[0] == "=" else binding + "()") + name[len(head) :]
+        if value.startswith("''"):
+            return built_in if builtin or not own else None
+        if own and (is_method or not REACT_STATE.fullmatch(value)):
+            return None
+        root = ROOT.match(value)
+        if root and root[0] != value and binding != "":
+            start = self.resolve(file, scope, root[0], None, line)
+            if isinstance(start, Link) and isinstance(start.entity, Variable):
+                start = self.maker(start.entity) or start
+            if self._goes_out(start):
+                return Link(start.entity, 0.7, "outside_value")
+        if head in ("self", "cls", "this", "super") and name.count(".") == 1:
+            return None  # a member that its class does not show
+        if builtin:
+            return built_in
+        if not python and binding is None and head in TEST_GLOBALS and is_test(file.path):
+            return Link(External("test framework", "package"), 0.8, "builtin")
+        return None
+
+    def maker(self, variable: Variable) -> Link | None:
+        """The package that made a module-level variable, as in SessionLocal = sessionmaker()."""
+        type_name = variable.file.facts.get("variables", {}).get(variable.name, {}).get("type")
+        if not type_name:
+            return None
+        root = ROOT.match(type_name.removeprefix("="))
+        found = root and self._resolve(variable.file, None, root[0])
+        return found if found and self._goes_out(found) else None
+
+    @staticmethod
+    def _goes_out(found: Link | Unresolved) -> bool:
+        return isinstance(found, Link) and isinstance(found.entity, External)
+
+    def _resolve(
+        self,
+        file: SourceFile,
+        scope: Sym | None,
+        name: str,
+        binding: str | None = None,
+        line: int = 0,
+    ) -> Link | Unresolved:
         if match := REQUIRED.fullmatch(name):
             found = self.finder.script(file, match[1])
             if found is None:
@@ -272,6 +374,10 @@ class Resolver:
             if found and isinstance(found.target, SourceFile):
                 if link := self.exported(found.target, name, depth + 1):
                     return link
+        for fact in file.exports.get("*", ()) if name != "default" else ():
+            found = self.finder.script(file, fact.module or "")
+            if found and isinstance(found.target, External):
+                return Link(found.target, 0.7, "star_import")
         return None
 
     # ---- attributes
@@ -299,7 +405,7 @@ class Resolver:
             step = self.member_of_module(entity, name)
             if step is None and isinstance(entity, SourceFile) and entity.language != "Python":
                 whole = self.exported(entity, "module.exports") or self.exported(entity, "default")
-                if whole and not isinstance(whole.entity, SourceFile):
+                if whole and whole.entity is not entity:
                     return self._descend(whole, rest)
             if step is None:
                 return Unresolved("unknown_attribute")
@@ -311,6 +417,8 @@ class Resolver:
         if isinstance(entity, SourceFile) and entity.language != "Python" and not path:
             # `const handler = require("./handler"); handler()`
             whole = self.exported(entity, "module.exports") or self.exported(entity, "default")
+            if whole and isinstance(whole.entity, SourceFile) and whole.entity is not entity:
+                return self._descend(whole, [])  # module.exports = require("./lib")
             if whole and isinstance(whole.entity, Sym):
                 return Link(whole.entity, min(confidence, whole.confidence), "module_member")
         return Link(entity, confidence, rule)
@@ -330,6 +438,9 @@ class Resolver:
             if symbol and symbol.parent is None:
                 return Link(symbol, min(confidence, 0.85), "object_member")
         type_name = file.facts.get("variables", {}).get(variable.name, {}).get("type")
+        if type_name and type_name.startswith("="):
+            own = path[-1] in self.own_names[file.language == "Python"]
+            return (None if own else self.maker(variable)) or Unresolved("unknown_receiver")
         if not type_name:
             return Unresolved("unknown_receiver")
         cls = self._type(file, None, type_name)
@@ -358,7 +469,7 @@ class Resolver:
         # SessionDep = Annotated[Session, Depends(...)]
         if isinstance(entity, Variable) and depth < 3:
             alias = entity.file.facts.get("variables", {}).get(entity.name, {}).get("type")
-            if alias:
+            if alias and not alias.startswith("="):
                 return self._type(entity.file, None, alias, 0, depth + 1)
         return None
 
@@ -423,6 +534,11 @@ class Resolver:
     def _own_member(self, scope: Sym | None, path: list[str]) -> Link | Unresolved:
         cls = scope.owner_class if scope else None
         if cls is None:
+            # app.init = function () { this.configure() } next to app.configure = function ...
+            owner = scope.qualified_name.rpartition(".")[0] if scope else ""
+            if owner and path and (found := scope.file.by_name.get(f"{owner}.{path[0]}")):
+                if len(path) == 1 and found is not scope and scope.file.language != "Python":
+                    return Link(found, 0.7, "same_object")
             return Unresolved("unknown_receiver")
         if not path:
             return Link(cls, 0.9, "own_member")
@@ -462,7 +578,8 @@ class Resolver:
         while path:
             if isinstance(entity, Variable):
                 type_name = entity.file.facts.get("variables", {}).get(entity.name, {}).get("type")
-                cls = self._type(entity.file, None, type_name) if type_name else None
+                known = type_name and not type_name.startswith("=")
+                cls = self._type(entity.file, None, type_name) if known else None
                 entity = cls.entity if cls else None
             if isinstance(entity, Sym):
                 constants = entity.details.get("constants", {})

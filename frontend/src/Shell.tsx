@@ -11,7 +11,7 @@ import { ScanForm } from './ScanForm'
 import { SECTIONS } from './sections'
 import { setTheme, useResolvedTheme } from './theme'
 import { Menu } from './ui'
-import { forget, remember, repositoriesQuery, useWorkspace } from './workspace'
+import { forget, lastView, remember, repositoriesQuery, useViewKeeper, useWorkspace } from './workspace'
 import { Splitter } from './Splitter'
 import { usePane } from './usePane'
 
@@ -32,7 +32,7 @@ export function ThemeButton() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const work = useWorkspace()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const side = usePane('sidebar', 'left', { least: 180, base: '--sidebar' })
   const narrow = !side.open
   const [drawer, setDrawer] = useState(false)
@@ -56,6 +56,9 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const here = pathname.startsWith('/files/') ? 'code' : (pathname.split('/')[3] ?? '')
   const inRepo = !work.remembered
+  useViewKeeper(work, here)
+  // The section on screen keeps its view too, except that Code explorer leads from a file to the start.
+  const link = (key: string) => (!inRepo || here !== key ? lastView(work, key) : key === 'code' ? work.to(key) : pathname + search)
 
   const nav = useRef<HTMLElement>(null)
   const mark = useRef<HTMLSpanElement>(null)
@@ -96,7 +99,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {SECTIONS.map(({ key, text, icon: Icon }) =>
             work.repo ? (
               <Link
-                key={key} className="nav-item" to={work.to(key)} data-tip={text}
+                key={key} className="nav-item" to={link(key)} data-tip={text}
                 aria-current={inRepo && here === key ? 'page' : undefined}
               >
                 <Icon aria-hidden="true" /><span>{text}</span>
@@ -209,6 +212,7 @@ function ScanMenu({ work }: { work: Work }) {
                   </li>
                 ))}
               </ul>
+              <p className="menu-foot muted">Older scans of a branch are deleted when a new one finishes</p>
             </>
           )}
         </>

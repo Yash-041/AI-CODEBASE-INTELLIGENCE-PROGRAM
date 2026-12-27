@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom'
 import { api, type Place, type Walkthrough, type WalkStep } from './api'
 import type { Role } from './flowScene'
 import { Composer, Thread } from './Chat'
-import { useChat } from './threads'
+import { useChat, useTalkAbout } from './threads'
+import { AiText } from './Ai'
 import { fileName, lineLink, pieces, plural, routePath } from './format'
 import { Pieces } from './Rich'
 import { Scene, type Figure } from './Scene'
@@ -50,7 +51,7 @@ export function AskFlow({ asked, onAsk }: { asked: string; onAsk: (question: str
 
 export function FlowStory({ runId, question, onAsk }: { runId: string; question: string; onAsk: (question: string) => void }) {
   const answer = useQuery({
-    queryKey: ['walkthrough', runId, question], queryFn: () => api.walkthrough(runId, question), staleTime: Infinity, retry: false,
+    queryKey: ['walkthrough', runId, question], queryFn: () => api.walkthrough(runId, question), staleTime: Infinity, gcTime: Infinity, retry: false,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
   if (answer.isFetching)
@@ -92,13 +93,14 @@ const STARTERS = [
 function Player({ runId, question, story, onAsk }: { runId: string; question: string; story: Walkthrough; onAsk: (question: string) => void }) {
   const { steps } = story
   const cast = useMemo(() => castOf(steps), [steps])
-  const tour = useTour(useMemo(() => steps.map((step) => pause(step.text)), [steps]), !calm())
+  const tour = useTour(`${runId} ${question}`, useMemo(() => steps.map((step) => pause(step.text)), [steps]), !calm())
   const { at, playing, go, toggle } = tour
   const body = useRef<HTMLDivElement>(null)
   const panel = usePane('flow-panel', 'right', { under: true })
   const [full, toggleFull] = useFullScreen(body)
   const chat = useChat<number>(`${runId} ${question}`, (text, step, history) =>
     api.flowQuestion(runId, { question: text, at: step, history, steps: steps.map(({ file_id, start, end }) => ({ file_id, start, end })) }))
+  const talk = useTalkAbout(runId, question)
   const hinglish = /\b(hai|hain|karta|hota)\b/i.test(story.summary)
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -142,6 +144,12 @@ function Player({ runId, question, story, onAsk }: { runId: string; question: st
       <aside className="inspector talk" aria-label="Explanation">
         <div className="panel-scroll">
           <div aria-live={playing ? 'off' : 'polite'}><StepDetails key={at} steps={steps} at={at} actor={cast[at]} route={routeOf(steps[at])} /></div>
+          {talk && (
+            <details className="told-before" open>
+              <summary>The Assistant’s answer</summary>
+              <AiText answer={talk} note={false} />
+            </details>
+          )}
           <h3>The whole flow</h3>
           <p className="scene-summary">{story.summary}</p>
           {story.caveats.length > 0 && (

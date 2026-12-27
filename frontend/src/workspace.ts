@@ -1,5 +1,6 @@
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMatch, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect } from 'react'
+import { useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, isActive, type Analysis, type MapDetails } from './api'
 
 export const repositoriesQuery = queryOptions({
@@ -102,6 +103,28 @@ export function useWorkspace() {
     to: (section = '', query = '') =>
       `/repositories/${id}${section && `/${section}`}${suffix}${query && (suffix ? `&${query}` : `?${query}`)}`,
   }
+}
+
+type Work = ReturnType<typeof useWorkspace>
+const viewKey = (work: Work, section: string) => `codereveal:view:${work.run?.id}:${section}`
+
+/** Remembers what a section shows, so that going back to it shows the same again. */
+export function useViewKeeper(work: Work, section: string) {
+  const { pathname, search, hash } = useLocation()
+  const params = new URLSearchParams(search)
+  params.delete('run')
+  params.delete('q') // a question on its way to the Assistant
+  const view = pathname.startsWith('/files/') ? pathname + hash : params.toString()
+  const key = section && !work.remembered && work.run ? viewKey(work, section) : ''
+  useEffect(() => {
+    if (key) sessionStorage.setItem(key, view)
+  }, [key, view])
+}
+
+/** The address of a section as it was left. */
+export function lastView(work: Work, section: string): string {
+  const view = sessionStorage.getItem(viewKey(work, section)) ?? ''
+  return view.startsWith('/files/') ? view : work.to(section, view)
 }
 
 export function useStartScan() {

@@ -18,6 +18,7 @@ from app.architecture.classify import is_test
 from app.architecture.map import architecture_of
 from app.models import AnalysisRun, CallSite, Edge, File, FileContent, Node, Repository, Symbol
 from app.services.redact import redact
+from app.services.rules import detect_language
 
 # The free plan allows 8,000 tokens a minute, for the prompt and the answer together.
 MAX_CHARS = 12_500
@@ -81,7 +82,7 @@ class Collector:
         if last < min(end, len(source)):
             title += f" (cut; it goes on to line {end})"
         # Scans from before a redaction rule existed are cleaned here as well.
-        text, _ = redact("\n".join(kept))
+        text, _ = redact("\n".join(kept), detect_language(path))
         self.items.append(Evidence(title, path, file_id, start, last, text))
         self.left -= len(text) + len(title) + len(path) + 40
         return True

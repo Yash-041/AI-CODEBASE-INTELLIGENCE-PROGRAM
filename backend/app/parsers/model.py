@@ -1,6 +1,7 @@
 """Facts a language parser reports for one file. `scope`, `parent` and `symbol` are indexes into
 `symbols`; None means module level."""
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -42,8 +43,49 @@ class Call:
     scope: int | None
     kind: str = "call"  # call | new | jsx (a component being rendered) | ref (passed as a value)
     # Set when the first name is a variable, so it cannot mean a function of the same name.
-    # Holds the variable's type if the code states it, else "".
+    # Holds the variable's type if the code states it, else where its value came from, such as
+    # "=useState()" or "=''" for a literal, else "".
     binding: str | None = None
+
+
+class Origins:
+    """Where the variables of one scope got their values. A mixin: `names` maps each variable to
+    its type, or None for things that are resolved by name, and `parent` is the scope around."""
+
+    names: dict[str, str | None]
+    parent: Origins | None
+    origins: dict[str, str | None]  # None after two different values
+
+    def came_from(self, name: str, expression: str) -> None:
+        """`expression` is the value as written, such as "db.query().all()"."""
+        origin = self._expand(expression)
+        if name in self.origins and self.origins[name] != origin:
+            origin = None
+        self.origins[name] = origin
+
+    def _expand(self, expression: str) -> str | None:
+        """The same, starting from something that is not a local variable."""
+        head = re.split(r"[.(\[]", expression, maxsplit=1)[0]
+        if not head or "?" in expression or len(expression) > 300:
+            return None
+        known = self.binding(head)
+        if known is None:
+            return expression
+        rest = expression[len(head) :]
+        start = known[1:] if known.startswith("=") else known and known + "()"
+        return start + rest if start else None
+
+    def binding(self, name: str) -> str | None:
+        """What a use of the name means here, as in Call.binding."""
+        scope: Origins | None = self
+        while scope is not None:
+            if name in scope.names:
+                type_name = scope.names[name]
+                if type_name == "" and (origin := scope.origins.get(name)):
+                    return "=" + origin
+                return type_name
+            scope = scope.parent
+        return None
 
 
 @dataclass
@@ -72,7 +114,7 @@ class Route:
 class Variable:
     """A module-level variable."""
 
-    type: str = ""  # as written, or "" when unknown
+    type: str = ""  # as written, or "=" and where it came from (see Call.binding), or "" if unknown
     value: str | None = None  # only for literal strings
 
 

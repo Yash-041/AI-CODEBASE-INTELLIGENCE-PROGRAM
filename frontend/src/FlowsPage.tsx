@@ -8,6 +8,7 @@ import { AskFlow, FlowStory } from './FlowStory'
 import { flowGraph, follow, type FlowStep } from './flow'
 import { count, fileName, lineLink, listing, plural, routePath, unresolvedReason, VERBS } from './format'
 import { GraphCanvas } from './GraphCanvas'
+import { useKept } from './kept'
 import { NeedsScan } from './NeedsScan'
 import { Empty, Failure, Skeleton } from './ui'
 import { dependentsQuery, outgoingQuery, routesQuery, symbolQuery } from './workspace'
@@ -89,8 +90,8 @@ const RouteRow = ({ route, current, onClick }: { route: RouteHit; current: boole
 )
 
 function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) => void }) {
-  const [toggled, setToggled] = useState<Map<string, boolean>>(new Map())
-  const [picked, setPicked] = useState<string | null>(null)
+  const [{ toggled, picked }, change] = useKept(`flow ${id}`, () => ({ toggled: new Map<string, boolean>(), picked: null as string | null }))
+  const setPicked = useCallback((key: string | null) => change((old) => ({ ...old, picked: key })), [change])
   const panel = usePane('flow-panel', 'right', { under: true })
   const before = useQuery(dependentsQuery(id))
   const after = useQuery(outgoingQuery(id))
@@ -132,7 +133,7 @@ function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) =
     const at = walk.findIndex((s) => s.key === picked)
     const next = walk[at < 0 ? 0 : at + by]
     if (next) setPicked(next.key)
-  }, [walk, picked])
+  }, [walk, picked, setPicked])
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement).closest('input, select, textarea, dialog, [role="separator"]')) return
@@ -143,7 +144,7 @@ function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) =
     }
     addEventListener('keydown', keys, true)
     return () => removeEventListener('keydown', keys, true)
-  }, [move])
+  }, [move, setPicked])
 
   const error = before.error ?? after.error
   if (error) return <div className="pad"><Failure error={error} /></div>
@@ -162,7 +163,7 @@ function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) =
         </div>
         <GraphCanvas
           {...graph} label={`Execution flow of ${start.name}`} selected={picked} lit={lit} onSelect={setPicked}
-          onToggle={(key) => setToggled((old) => new Map(old).set(key, !flow.steps.find((s) => s.key === key)?.open))}
+          onToggle={(key) => change((old) => ({ ...old, toggled: new Map(old.toggled).set(key, !flow.steps.find((s) => s.key === key)?.open) }))}
         />
         <ul className="tone-key">
           <li className="tone-source"><i />Start</li>

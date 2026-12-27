@@ -1,5 +1,6 @@
-import { useState } from 'react'
 import type { AiAnswer, NamedBox } from './api'
+import type { Block } from './ask'
+import { useKept } from './kept'
 
 /** An answer as text, to be sent along with the next question. */
 export const aiPlain = (answer: AiAnswer) =>
@@ -13,22 +14,24 @@ export interface Chat<At> {
   busy: boolean
   send: (question: string, at: At, about: string) => Promise<Answer | undefined>
 }
-// Conversations stay while the app is open, one for each flow or map.
-const threads = new Map<string, Turn<unknown>[]>()
+
+/** A question in the Assistant. `doing` is null once it is answered or stopped. */
+export interface Talk { id: number; question: string; ai?: AiAnswer; blocks: Block[]; doing: string | null; follow: string[]; error?: string }
+export const talkKey = (runId: string) => `assistant ${runId}`
+/** The question as the address of a flow has it. */
+export const flowQuestion = (question: string) => question.trim().slice(0, 500)
+const same = (question: string) => flowQuestion(question).toLowerCase().replace(/[\s?.!]+/g, ' ').trim()
+/** What the Assistant answered to the same question. */
+export const useTalkAbout = (runId: string, question: string) =>
+  useKept<Talk[]>(talkKey(runId), () => [])[0].findLast((t) => t.ai && same(t.question) === same(question))?.ai
 
 /** Questions next to a diagram. Each one goes with what is on show and the last two answers. */
 export function useChat<At>(
   key: string, ask: (question: string, at: At, history: { question: string; answer: string }[]) => Promise<Answer>,
 ): Chat<At> {
-  const kept = () => (threads.get(key) ?? []) as Turn<At>[]
-  const [turns, setTurns] = useState(kept)
+  const [turns, save] = useKept<Turn<At>[]>(`chat ${key}`, () => [])
   const last = turns.at(-1)
   const busy = !!last && !last.answer && !last.error
-  const save = (update: (old: Turn<At>[]) => Turn<At>[]) => {
-    const next = update(kept())
-    threads.set(key, next)
-    setTurns(next)
-  }
   const send = async (text: string, at: At, about: string) => {
     const question = text.trim().slice(0, 1000)
     if (question.length < 2 || busy) return

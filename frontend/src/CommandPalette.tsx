@@ -7,7 +7,7 @@ import { lineLink } from './format'
 import { KindIcon } from './icons'
 import { SECTIONS } from './sections'
 import { Dialog } from './ui'
-import { repositoriesQuery, type useWorkspace } from './workspace'
+import { lastView, repositoriesQuery, type useWorkspace } from './workspace'
 
 interface Entry { key: string; text: string; note?: string; icon?: LucideIcon; kind?: string; to: string }
 
@@ -41,7 +41,7 @@ function Palette({ onClose, work }: { onClose: () => void; work: ReturnType<type
 
   const matches = (words: string) => words.toLowerCase().includes(q.toLowerCase())
   const pages: Entry[] = [
-    ...(work.repo ? SECTIONS.map((s) => ({ key: `s ${s.key}`, text: s.text, icon: s.icon, note: work.repo!.name, to: work.to(s.key) })) : []),
+    ...(work.repo ? SECTIONS.map((s) => ({ key: `s ${s.key}`, text: s.text, icon: s.icon, note: work.repo!.name, to: lastView(work, s.key) })) : []),
     ...(repositories.data ?? []).filter((r) => r.id !== work.id).map((r) => (
       { key: r.id, text: `${r.owner}/${r.name}`, icon: FolderGit2, note: 'Repository', to: `/repositories/${r.id}` }
     )),

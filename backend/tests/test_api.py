@@ -140,6 +140,26 @@ def test_delete_removes_everything_even_mid_scan(api, github, queue, db):
         assert db.scalar(select(func.count()).select_from(model)) == 0
 
 
+def test_only_the_newest_scans_of_a_branch_are_kept(api, github, queue, db):
+    repo = connect(api)
+
+    def scanned(ref):
+        run = start(api, repo, ref=ref).json()
+        execute_run(queue[-1], github.client())
+        assert get_run(api, run)["status"] == "completed"
+        return run["id"]
+
+    other = scanned("feature/login")
+    runs = [scanned("main") for _ in range(3)]
+    # A scan that fails takes no place.
+    github.archive_status = 404
+    failed = start(api, repo).json()["id"]
+    execute_run(queue[-1], github.client())
+    left = {r["id"] for r in api.get(f"/api/v1/repositories/{repo['id']}/analyses").json()}
+    assert left == {other, *runs[1:], failed}
+    assert {str(i) for i in db.scalars(select(File.analysis_run_id))} == {other, *runs[1:]}
+
+
 def test_transient_failure_retries_then_fails(api, github, queue):
     run = start(api, connect(api)).json()
     github.archive_status = 503

@@ -13,11 +13,11 @@ from app.architecture.classify import is_test
 from app.graph.index import Index, SourceFile, Sym, load_index
 from app.graph.modules import External, Package
 from app.graph.requests import RouteMatcher, find_requests
-from app.graph.resolve import Link, Resolver, Unresolved
+from app.graph.resolve import Link, Resolver, Unresolved, Variable
 from app.graph.routes import RoutePaths
 from app.models import CallSite, Edge, File, FileContent, Import, Node, Route
 
-GRAPH_VERSION = "2"
+GRAPH_VERSION = "3"
 MAX_EVIDENCE = 20
 REQUEST_LANGUAGES = ("JavaScript", "TypeScript")
 EDGE_FOR_CALL = {"call": "CALLS", "new": "CALLS", "jsx": "RENDERS", "ref": "USES"}
@@ -147,6 +147,8 @@ class GraphBuilder:
             file = files[row.file_id]
             scope = index.symbols[row.caller_id] if row.caller_id else None
             found = resolver.resolve(file, scope, row.callee, row.binding, row.line)
+            if isinstance(found, Link) and isinstance(found.entity, Variable):
+                found = resolver.maker(found.entity) or found
             status, detail, target = self._outcome(found)
             if row.kind != "ref":
                 self.outcomes[status] += 1

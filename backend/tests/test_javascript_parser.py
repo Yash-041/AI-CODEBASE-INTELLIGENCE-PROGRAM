@@ -313,7 +313,7 @@ def test_local_names_and_stated_types():
         ("Foo.Bar", None),
         ("b", ""),
         ("client.send", "Client"),
-        ("data.map", ""),
+        ("data.map", "=useThing()"),
         ("e.log", ""),
         ("get", ""),
         ("get", None),
@@ -323,7 +323,7 @@ def test_local_names_and_stated_types():
         ("repo.find", "Repo"),
         ("save", None),
         ("useThing", None),
-        ("x.go", ""),
+        ("x.go", "=useThing().map()"),
     ]
     assert (parsed.variables["client"].type, parsed.variables["BASE"].value) == ("Client", "/api")
 

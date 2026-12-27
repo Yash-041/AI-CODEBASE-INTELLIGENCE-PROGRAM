@@ -24,7 +24,7 @@ from app.services import rules
 from app.services.github import GitHubClient, TreeEntry
 from app.services.redact import redact
 
-SCANNER_VERSION = "2"
+SCANNER_VERSION = "4"
 FACTS = ("symbols", "imports", "exports", "calls", "routes")
 LFS_HEADER = b"version https://git-lfs.github.com/spec/"
 
@@ -129,7 +129,7 @@ def _read_content(
         entry.content_hash = hashlib.sha256(data).hexdigest()
         entry.line_count = len(data.splitlines())
         # Everything after this line sees only the redacted text.
-        text, entry.redactions = redact(_decode(data, entry.language))
+        text, entry.redactions = redact(_decode(data, entry.language), entry.language)
         parser = PARSERS.get(entry.language or "")
         if parser is None:
             return text, None
