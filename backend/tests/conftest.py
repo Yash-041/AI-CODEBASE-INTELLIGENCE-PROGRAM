@@ -6,6 +6,7 @@ TEST_DB = "codeintel_test"
 BASE = "postgresql+psycopg://codeintel:codeintel@127.0.0.1:5440"
 os.environ["DATABASE_URL"] = f"{BASE}/{TEST_DB}"
 os.environ["GITHUB_TOKEN"] = ""
+os.environ["GROQ_API_KEY"] = ""
 os.environ["ENVIRONMENT"] = "development"
 
 import hashlib  # noqa: E402

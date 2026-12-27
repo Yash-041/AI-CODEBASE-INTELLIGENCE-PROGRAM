@@ -1,4 +1,5 @@
-import type { CodeSymbol, Layer, MapNode, Route } from './api'
+import type { AiSource, CodeSymbol, Layer, MapNode, Route } from './api'
+import type { Line } from './Rich'
 
 export const count = (n: number) => n.toLocaleString('en')
 export const plural = (n: number, word: string) => `${count(n)} ${word}${n === 1 ? '' : 's'}`
@@ -145,3 +146,11 @@ export function listing(names: string[], most = 4): string {
   if (names.length > shown.length) return `${shown.join(', ')} and ${count(names.length - shown.length)} more`
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : (shown[0] ?? '')
 }
+
+/** Text with `names of code` in it. */
+export const pieces = (text: string): Line =>
+  text.split('`').map((part, i) => (i % 2 ? { code: part } : part)).filter((part) => part !== '')
+
+export const sourceLink = (s: AiSource) => (s.start ? lineLink(s.file_id!, s.start, s.end ?? s.start) : `/files/${s.file_id}`)
+export const placeText = (s: AiSource) =>
+  (s.start ? `:${s.start}${s.end && s.end !== s.start ? `–${s.end}` : ''}` : '')

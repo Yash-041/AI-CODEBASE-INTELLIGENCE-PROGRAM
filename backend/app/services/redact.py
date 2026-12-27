@@ -18,6 +18,7 @@ KNOWN_TOKENS = re.compile(
     r"|\bglpat-[A-Za-z0-9_-]{20,64}\b"
     r"|\bxox[abprs]-[A-Za-z0-9-]{10,255}\b"
     r"|\bsk-[A-Za-z0-9_-]{20,255}\b"
+    r"|\bgsk_[A-Za-z0-9]{20,255}\b"
     r"|\b[sr]k_live_[A-Za-z0-9]{16,255}\b"
     r"|\bAIza[A-Za-z0-9_-]{35}\b"
 )

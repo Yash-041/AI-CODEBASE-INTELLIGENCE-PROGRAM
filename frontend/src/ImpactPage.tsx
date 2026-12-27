@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Code, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { AiExplanation } from './Ai'
 import type { Analysis, GraphNode, Impact, ImpactNode, Repository } from './api'
 import { CodePicker } from './CodePicker'
 import { certainty, count, fileName, lineLink, plural, unresolvedReason, VERBS } from './format'
@@ -151,6 +152,7 @@ function Summary({ impact, nodes, onPick }: { impact: Impact; nodes: ImpactNode[
     <div className="fresh">
       <p className="lead">{impactSummary(impact, nodes).join(' ')}</p>
       <p className="row wrap where"><SourceLink node={impact.node} /></p>
+      {impact.node.kind !== 'external' && <AiExplanation nodeId={impact.node.id} about="impact" label="Explain the risk with AI" />}
       {group('API routes', routes, true)}
       {group('Uses it directly', plain.filter((n) => n.certain && n.distance === 1), true)}
       {group('Reached through others', plain.filter((n) => n.certain && n.distance > 1))}

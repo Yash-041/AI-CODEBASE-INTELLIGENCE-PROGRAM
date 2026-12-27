@@ -319,7 +319,27 @@ const DEPENDENTS_LIMIT = 100
 const IMPACT_LIMIT = 400
 export const PACKAGES_LIMIT = 200
 
+export interface AiStatus { enabled: boolean; model: string; host: string }
+export interface AiSource { title: string; path: string | null; file_id: string | null; start: number | null; end: number | null }
+export interface AiClaim { text: string; general: boolean; sources: AiSource[] }
+export interface AiAnswer {
+  found: boolean
+  sections: { title: string | null; claims: AiClaim[] }[]
+  dropped: number
+  caveats: string[]
+  next_questions: string[]
+  evidence: number
+  model: string | null
+  cached: boolean
+}
+export type AiAbout = 'code' | 'impact'
+
 export const api = {
+  ai: () => request<AiStatus>('/ai'),
+  explanation: (id: string, about: AiAbout) => request<AiAnswer | false>(`/nodes/${id}/explanation?about=${about}`),
+  explain: (id: string, about: AiAbout) => request<AiAnswer>(`/nodes/${id}/explanation?about=${about}`, 'POST'),
+  question: (runId: string, body: { question: string; file_id: string | null; history: { question: string; answer: string }[] }) =>
+    request<AiAnswer>(`/analyses/${runId}/questions`, 'POST', body),
   repositories: () => request<Repository[]>('/repositories'),
   repository: (id: string) => request<Repository>(`/repositories/${id}`),
   connect: (url: string) => request<Repository>('/repositories', 'POST', { url }),

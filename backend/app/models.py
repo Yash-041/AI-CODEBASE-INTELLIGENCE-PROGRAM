@@ -259,6 +259,23 @@ class Node(Base):
     details: Mapped[dict] = mapped_column(JSONB)
 
 
+class AiResult(Base):
+    """What a model answered, before checking. The key covers the model, the instructions, the
+    commit, the evidence and the question, so any change to them asks again."""
+
+    __tablename__ = "ai_results"
+    __table_args__ = (UniqueConstraint("repository_id", "key"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="CASCADE")
+    )
+    key: Mapped[str]
+    model: Mapped[str]
+    content: Mapped[dict] = mapped_column(JSONB)
+    tokens: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class Edge(Base):
     """A link the code gives evidence for. The source always depends on the target, except for
     DEFINES and CONTAINS, which go from the container to its content."""

@@ -7,7 +7,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api import analyses, architecture, code, graph, insight, repositories
+from app.api import ai, analyses, architecture, code, graph, insight, repositories
 from app.api.deps import Db
 from app.config import get_settings
 from app.errors import AppError
@@ -15,7 +15,7 @@ from app.errors import AppError
 log = logging.getLogger("codeintel.api")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-app = FastAPI(title="AI Codebase Intelligence Platform", version="0.1.0")
+app = FastAPI(title="CODEREVEAL", version="0.1.0")
 # Stops other websites from reaching this local API through DNS rebinding.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_hosts)
 
@@ -60,3 +60,4 @@ app.include_router(code.router, prefix="/api/v1")
 app.include_router(graph.router, prefix="/api/v1")
 app.include_router(architecture.router, prefix="/api/v1")
 app.include_router(insight.router, prefix="/api/v1")
+app.include_router(ai.router, prefix="/api/v1")

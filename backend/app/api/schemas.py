@@ -366,3 +366,52 @@ class ActivityOut(BaseModel):
     routes: int
     links: int
     recent: list[ActivityFile]
+
+
+class AiStatus(BaseModel):
+    enabled: bool
+    model: str
+    host: str  # where questions and code are sent
+
+
+class AiSource(BaseModel):
+    title: str
+    path: str | None
+    file_id: uuid.UUID | None
+    start: int | None
+    end: int | None
+
+
+class AiClaim(BaseModel):
+    text: str
+    general: bool  # common knowledge instead of something this code shows
+    sources: list[AiSource]
+
+
+class AiSection(BaseModel):
+    title: str | None
+    claims: list[AiClaim]
+
+
+class AiAnswer(BaseModel):
+    found: bool
+    sections: list[AiSection]
+    dropped: int  # statements left out because the evidence did not support them
+    caveats: list[str]
+    next_questions: list[str]
+    evidence: int  # how many pieces of evidence the model was given
+    model: str | None
+    tokens: int
+    cached: bool
+    created_at: datetime | None
+
+
+class Turn(BaseModel):
+    question: str = Field(max_length=1000)
+    answer: str = Field(max_length=1500)
+
+
+class QuestionIn(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    file_id: uuid.UUID | None = None  # the file on screen, for "this file"
+    history: list[Turn] = Field(default=[], max_length=2)

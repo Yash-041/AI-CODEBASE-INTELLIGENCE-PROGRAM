@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 export type Theme = 'dark' | 'light' | 'system'
-const KEY = 'codebase-intelligence:theme'
+const KEY = 'codereveal:theme'
 const listeners = new Set<() => void>()
 const light = matchMedia('(prefers-color-scheme: light)')
 

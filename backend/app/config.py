@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://codeintel:codeintel@127.0.0.1:5440/codeintel"
     redis_url: str = "redis://127.0.0.1:6390/0"
     github_token: SecretStr = SecretStr("")
+    # Any service with OpenAI's chat API works; without a key, nothing is ever sent.
+    groq_api_key: SecretStr = SecretStr("")
+    ai_base_url: str = "https://api.groq.com/openai/v1/"
+    ai_model: str = "openai/gpt-oss-120b"
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
 
     max_file_bytes: int = 1_000_000

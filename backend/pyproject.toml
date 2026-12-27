@@ -1,7 +1,7 @@
 [project]
-name = "codebase-intelligence-backend"
+name = "codereveal-backend"
 version = "0.1.0"
-description = "API and analysis worker for the AI Codebase Intelligence Platform"
+description = "API and analysis worker for CODEREVEAL"
 requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",

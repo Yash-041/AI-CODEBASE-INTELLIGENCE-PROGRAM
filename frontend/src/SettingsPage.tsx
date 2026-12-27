@@ -1,5 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
 import { setTheme, useTheme } from './theme'
 import { Tabs } from './ui'
+import { aiQuery } from './workspace'
 
 const KEYS = [
   ['Ctrl K', 'Search files, functions, routes and pages'],
@@ -10,6 +12,7 @@ const KEYS = [
 
 export function SettingsPage() {
   const theme = useTheme()
+  const ai = useQuery(aiQuery).data
   return (
     <div className="page settings">
       <title>Settings</title>
@@ -26,10 +29,11 @@ export function SettingsPage() {
         <dl className="keys">{KEYS.map(([key, text]) => <div key={key}><dt><kbd>{key}</kbd></dt><dd>{text}</dd></div>)}</dl>
       </section>
       <section>
-        <div><h2>AI model</h2></div>
+        <div><h2>AI model</h2>{ai?.enabled && <p className="muted mono">{ai.model}</p>}</div>
         <p className="dim">
-          None is connected. The assistant and all explanations are worked out from the scan: names, imports, calls and routes.
-          No code is sent to an AI service.
+          {ai?.enabled
+            ? `Asked only when you press an AI button, or ask the assistant with AI turned on. Your question and up to about 300 lines of matching code are then sent to ${ai.host}. Answers are kept here and deleted with the repository.`
+            : ai && 'None is connected, and no code is sent to an AI service. To connect one, set GROQ_API_KEY in the .env file and restart the server.'}
         </p>
       </section>
       <section>

@@ -18,6 +18,8 @@ const runsQuery = (id: string) =>
     refetchInterval: (query) => (query.state.data?.some(isActive) ? 1000 : false),
   })
 
+export const aiQuery = queryOptions({ queryKey: ['ai'], queryFn: api.ai, staleTime: 60_000 })
+
 // A finished scan never changes, so everything read from one is kept.
 export const fileQuery = (id: string) =>
   queryOptions({ queryKey: ['file', id], queryFn: () => api.file(id), enabled: !!id, staleTime: Infinity })
@@ -64,7 +66,7 @@ export function useKeyFiles(runId: string, most: number): MapDetails['key_files'
   })
 }
 
-const LAST = 'codebase-intelligence:repository'
+const LAST = 'codereveal:repository'
 export const remember = (id: string) => localStorage.setItem(LAST, id)
 export const forget = (id: string) => {
   if (localStorage.getItem(LAST) === id) localStorage.removeItem(LAST)

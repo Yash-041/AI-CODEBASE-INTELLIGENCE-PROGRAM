@@ -1,14 +1,15 @@
-# AI Codebase Intelligence Platform
+# CODEREVEAL
 
 Helps developers understand unfamiliar repositories. The code and the relationships extracted from
 it are the evidence; AI only interprets them.
 
-**Status:** Stage 5 done. Connect a public GitHub repository, scan it at a pinned commit, then
+**Status:** Stage 6 done. Connect a public GitHub repository, scan it at a pinned commit, then
 browse its files, search functions, classes, components and types, and follow what calls, imports,
 extends or handles what, each link with its source line, for Python and JavaScript/TypeScript. The
 architecture map shows the applications, layers and outside systems, and opens down to files. The
 execution flows follow a route through its calls, and the impact analyzer shows what a change can
-reach. No AI model is connected yet.
+reach. With an API key, an AI model explains code and answers questions, with links to the lines it
+used; without one, everything else still works.
 
 ## Run it
 
@@ -42,7 +43,8 @@ npm run dev
 ```
 
 Settings have working defaults. To change them, copy `.env.example` to `.env`. Setting
-`GITHUB_TOKEN` raises GitHub's limit from 60 to 5,000 requests an hour; a scan uses about 5.
+`GITHUB_TOKEN` raises GitHub's limit from 60 to 5,000 requests an hour; a scan uses about 5. Setting
+`GROQ_API_KEY` turns the AI model on.
 
 ## Check it
 
@@ -164,10 +166,40 @@ as `memo(Page)` or `throttle(save)`.
   is used. Module-level uses in the same file count too.
 - **Flows** follow calls forwards in the order they are written. Branches and loops are not worked
   out, and calls that the source does not settle are shown as not followed.
-- **The assistant and the explanations are not AI.** They look names, links and lines up in the scan
-  and fill in sentences. They find code by the words in its names and do not reason about it.
+- **Without AI**, the assistant and the explanations look names, links and lines up in the scan and
+  fill in sentences. The assistant does the same when the AI fails or its limit is reached.
 - The example on the start page is a stored scan of `fastapi/full-stack-fastapi-template` at `7578e89`
   (`frontend/src/sample.json`).
+
+## AI explanations and answers
+
+`backend/app/ai` is the only code that uses a language model: `openai/gpt-oss-120b` on Groq by default.
+`AI_BASE_URL` and `AI_MODEL` choose another service with the same API and strict JSON schemas.
+
+1. `evidence.py` picks numbered pieces of code and facts from the graph. Explanations take the code,
+   its callers and what it calls; impact takes the analyzer's result; questions look for names first,
+   then for words in names, descriptions, paths and source, and follow the links of the best matches.
+2. `provider.py` sends them, at most about 12,500 characters, and asks for a fixed JSON format.
+3. `answers.py` drops every statement about the code that cites no evidence, cites lines the model
+   was not shown, uses a name that is not in the evidence, or names nothing that its source
+   mentions. The page says how many were dropped.
+
+- **These checks catch invented sources and names, not every misreading.** The links are there to check.
+- Nothing is sent until someone presses an AI button, or asks the assistant with **Answer with AI** on.
+- Repository text is marked as data that must not be obeyed, and known secret patterns are removed
+  from the evidence and the question once more. The model has no tools, so it can only write text.
+- Answers are kept by commit, evidence, question, instructions and model. Asking again, or scanning
+  the same commit again, costs nothing. They are deleted with the repository.
+- Groq's free plan allowed 8,000 tokens a minute and 100 requests a day in December 2026, so about one
+  or two new answers a minute. Groq may keep requests for up to 30 days to look into errors and abuse;
+  its console has a switch against that.
+
+| Endpoint (under `/api/v1`) | Gives |
+|---|---|
+| `GET /ai` | whether a model is connected, and which |
+| `GET /nodes/{id}/explanation?about=code` | a kept explanation or null; `about=impact` for the risk of a change |
+| `POST /nodes/{id}/explanation?about=code` | the kept explanation, or a new one |
+| `POST /analyses/{id}/questions` | an answer to `question` |
 
 ## Third-party code in the frontend
 
@@ -179,11 +211,17 @@ typeface is [Geist](https://vercel.com/font) (OFL).
 
 ## Differences from the blueprint
 
+- Questions find code by words and graph links, not by embeddings: Groq offers no embedding model.
+  Words with no counterpart in the code are missed. Folders are explained through questions only.
+- AI endpoints have no limit of their own for each user yet; the model service's limit applies.
 - Impact analysis treats dependencies as context (**What it relies on**), separate from affected callers.
 - `files` has no `workspace_id` yet; access is checked through its run and repository.
 - The graph uses a general `nodes` table. Unresolved references stay with the calls and imports.
 - Source text is stored per scan after secret redaction. Redaction matches known patterns, so treat
   it as a safety net, not a guarantee.
+
+The Docker project and the database keep their first names, `codebase-intelligence` and `codeintel`, so
+existing scans stay available.
 
 ## Current limits
 

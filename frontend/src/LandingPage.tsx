@@ -29,9 +29,9 @@ export function LandingPage() {
   }
   return (
     <div className="landing">
-      <title>Codebase Intelligence</title>
+      <title>CODEREVEAL</title>
       <header className="landing-top">
-        <Link className="landing-name" to="/"><Mark />Codebase Intelligence</Link>
+        <Link className="landing-name" to="/"><Mark />CODEREVEAL</Link>
         <nav aria-label="Main">
           {!!repositories.data?.length && <Link className="button" to="/repositories">Your repositories</Link>}
           <ThemeButton />

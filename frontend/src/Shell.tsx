@@ -13,7 +13,7 @@ import { setTheme, useResolvedTheme } from './theme'
 import { Menu } from './ui'
 import { forget, remember, repositoriesQuery, useWorkspace } from './workspace'
 
-const NARROW = 'codebase-intelligence:narrow-sidebar'
+const NARROW = 'codereveal:narrow-sidebar'
 
 export function ThemeButton() {
   const theme = useResolvedTheme()
@@ -60,7 +60,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="scrim" data-open={drawer} onClick={() => setDrawer(false)} />
       <aside className="sidebar" data-open={drawer} onClick={(event) => (event.target as Element).closest('a') && setDrawer(false)}>
         <div className="brand">
-          <Link to="/" aria-label="Codebase Intelligence, start page"><Mark /><span>Codebase Intelligence</span></Link>
+          <Link to="/" aria-label="CODEREVEAL, start page"><Mark /><span>CODEREVEAL</span></Link>
           <button className="icon-button only-small" aria-label="Close the menu" onClick={() => setDrawer(false)}>
             <X aria-hidden="true" />
           </button>

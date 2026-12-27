@@ -6,7 +6,7 @@ import { impactSummary, trail } from './impact'
 import type { Line, Piece } from './Rich'
 import { dependentsQuery, fileQuery, firstMapQuery, impactQuery, outgoingQuery, packagesQuery, symbolQuery } from './workspace'
 
-// Answers questions by looking them up in the scan. There is no AI model behind this: it matches words of
+// Answers questions by looking them up in the scan, without an AI model: it matches words of
 // the question with names in the code and reports what the graph says about them. When a model is
 // connected, it can replace `ask` and keep the same blocks.
 

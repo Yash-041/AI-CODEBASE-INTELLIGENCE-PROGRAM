@@ -2,14 +2,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, FileCode, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import type { Analysis, Repository } from './api'
+import { AiText } from './Ai'
+import { api, type AiAnswer, type Analysis, type Repository } from './api'
 import { ask, suggestions, type Block } from './ask'
 import type { Token } from './highlight'
-import { lineLink } from './format'
+import { lineLink, sourceLink } from './format'
 import { NeedsScan } from './NeedsScan'
 import { Pieces, type Line } from './Rich'
 import { CopyButton } from './ui'
 import LatticeLoader from './vendor/LatticeLoader'
+import { aiQuery } from './workspace'
 
 const EXAMPLES = [
   'Explain the authentication architecture',
@@ -17,7 +19,7 @@ const EXAMPLES = [
   'Where is the database connection configured?',
 ]
 
-interface Turn { id: number; question: string; blocks: Block[]; doing: string | null; follow: string[]; error?: string }
+interface Turn { id: number; question: string; ai?: AiAnswer; blocks: Block[]; doing: string | null; follow: string[]; error?: string }
 // Conversations stay while the app is open, one for each scan.
 const threads = new Map<string, Turn[]>()
 
@@ -35,6 +37,9 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
   const end = useRef<HTMLDivElement>(null)
   const ideas = useQuery({ queryKey: ['suggestions', run.id], queryFn: () => suggestions({ client, run }), staleTime: Infinity })
   const busy = turns.at(-1)?.doing != null
+  const ai = useQuery(aiQuery)
+  const [wanted, setWanted] = useState(localStorage.getItem('codereveal:ai') !== 'off')
+  const useAi = !!ai.data?.enabled && wanted
 
   const save = (update: (old: Turn[]) => Turn[]) =>
     setTurns((old) => {
@@ -52,9 +57,26 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
     setPicked(null)
     let fileId: string | null = null
     try {
-      const [scan, file] = JSON.parse(sessionStorage.getItem('codebase-intelligence:file') ?? '[]')
+      const [scan, file] = JSON.parse(sessionStorage.getItem('codereveal:file') ?? '[]')
       if (scan === run.id) fileId = file
     } catch { /* nothing opened yet */ }
+    // The status may not have arrived yet when the question came with the address.
+    const status = await client.ensureQueryData(aiQuery).catch(() => null)
+    if (status?.enabled && wanted) {
+      change(() => ({ doing: 'Reading the code' }))
+      const history = turns.filter((t) => t.ai?.found).slice(-2)
+        .map((t) => ({ question: t.question.slice(0, 1000), answer: aiPlain(t.ai!).slice(0, 1500) }))
+      try {
+        const answer = await api.question(run.id, { question: question.trim().slice(0, 1000), file_id: fileId, history })
+        if (current.current !== id) return
+        if (answer.found) return change(() => ({ ai: answer, follow: answer.next_questions, doing: null }))
+        change(() => ({ blocks: [{ type: 'text', line: ['The AI found no answer in this repository. This is what the scan has:'] }] }))
+      } catch (error) {
+        if (current.current !== id) return
+        change(() => ({ error: `${(error as Error).message} This answer is looked up in the scan instead.` }))
+      }
+      change(() => ({ doing: 'Looking it up' }))
+    }
     try {
       for await (const { doing, block, follow } of ask(question, { client, run, repo: repo.name, fileId, to })) {
         if (current.current !== id) break
@@ -95,8 +117,9 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
               <div className="start">
                 <h1>Ask about <span className="mono">{repo.name}</span></h1>
                 <p className="muted">
-                  Answers are looked up in the scan: names, calls, imports and routes, each with its line. No AI model is connected yet,
-                  so it finds and follows code but does not reason beyond it.
+                  {useAi
+                    ? 'The AI answers from the code that fits your question, and every statement links to its lines.'
+                    : 'Answers are looked up in the scan: names, calls, imports and routes, each with its line.'}
                 </p>
                 <ul className="choices">
                   {[...(ideas.data ?? []), ...EXAMPLES].map((q) => (
@@ -142,12 +165,29 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
               <button className="button primary round" aria-label="Ask" disabled={!text.trim()}><ArrowUp aria-hidden="true" /></button>
             )}
           </form>
+          {ai.data?.enabled && (
+            <div className="composer-note">
+              <label className="check">
+                <input
+                  type="checkbox" checked={wanted}
+                  onChange={() => {
+                    localStorage.setItem('codereveal:ai', wanted ? 'off' : 'on')
+                    setWanted(!wanted)
+                  }}
+                />Answer with AI
+              </label>
+              <span className="muted">{wanted ? `Your question and the matching code go to ${ai.data.host}` : 'Nothing leaves this server'}</span>
+            </div>
+          )}
         </section>
         <aside className="inspector" aria-label="Evidence"><Sources turn={shown} /></aside>
       </div>
     </div>
   )
 }
+
+const aiPlain = (answer: AiAnswer) =>
+  answer.sections.flatMap((s) => s.claims).map((c) => `- ${c.text}`).join('\n')
 
 const plain = (blocks: Block[]) =>
   blocks.map((b) => {
@@ -171,20 +211,21 @@ function Answer({ turn, current, last, onPick, onAsk }: {
     <article className="turn" data-current={current} onClick={onPick}>
       <h2>{turn.question}</h2>
       <div className="answer" aria-live={last ? 'polite' : 'off'}>
-        {turn.blocks.map((block, i) => <BlockView key={i} block={block} stream={stream} />)}
         {turn.error && <p className="error" role="alert">{turn.error}</p>}
+        {turn.ai && <AiText answer={turn.ai} stream={stream} />}
+        {turn.blocks.map((block, i) => <BlockView key={i} block={block} stream={stream} />)}
         {turn.doing !== null && <LatticeLoader label={turn.doing} pattern="orbit" fontSize={14} cellSize={4} showTimer={false} />}
       </div>
       {turn.doing === null && (
         <div className="turn-foot fresh">
-          {turn.blocks.length > 0 && <CopyButton text={plain(turn.blocks)} label="Copy the answer" />}
+          {(turn.ai || turn.blocks.length > 0) && <CopyButton text={turn.ai ? aiPlain(turn.ai) : plain(turn.blocks)} label="Copy the answer" />}
           {turn.follow.filter((f, i, all) => all.indexOf(f) === i).slice(0, 3).map((f) => (
             <button
               key={f} className="button small" onClick={(event) => {
                 event.stopPropagation()
                 onAsk(f.replaceAll('`', ''))
               }}
-            >{f.replaceAll('`', '')}</button>
+             title={f.replaceAll('`', '')}>{f.replaceAll('`', '')}</button>
           ))}
         </div>
       )}
@@ -234,6 +275,8 @@ function Sources({ turn }: { turn?: Turn }) {
   const lines = turn?.blocks.flatMap((b) => (b.type === 'text' ? [b.line] : b.type === 'list' ? b.items : [])) ?? []
   const links = new Map(lines.flat().flatMap((p) => (typeof p !== 'string' && p.to?.startsWith('/files/') ? [[p.to, p.code] as const] : [])))
   for (const b of turn?.blocks ?? []) if (b.type === 'code') links.set(lineLink(b.fileId, b.start, b.start + b.lines.length - 1), `${b.path}:${b.start}`)
+  for (const s of turn?.ai?.sections.flatMap((x) => x.claims).flatMap((c) => c.sources) ?? [])
+    if (s.file_id) links.set(sourceLink(s), s.path!)
   return (
     <>
       <h2>Evidence</h2>

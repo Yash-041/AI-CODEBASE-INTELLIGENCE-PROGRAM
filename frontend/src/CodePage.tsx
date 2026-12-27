@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Code, ExternalLink, PanelLeft, Radar, Route as RouteIcon } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { AiExplanation } from './Ai'
 import { type CallSite, type CodeSymbol, type FileDetail } from './api'
 import { CodePicker } from './CodePicker'
 import { explainFile, explainSymbol } from './explain'
@@ -25,7 +26,7 @@ export default function CodePage() {
   // The scan of the file on screen, which may be older than the newest one.
   const runId = file.data?.analysis_run_id ?? work.run?.id
   useEffect(() => {
-    if (file.data) sessionStorage.setItem('codebase-intelligence:file', JSON.stringify([file.data.analysis_run_id, file.data.id]))
+    if (file.data) sessionStorage.setItem('codereveal:file', JSON.stringify([file.data.analysis_run_id, file.data.id]))
   }, [file.data])
   if (work.error) return <div className="page"><Failure error={work.error} /></div>
   return (
@@ -167,7 +168,8 @@ function FilePanel({ file, panel, to }: { file: FileDetail; panel: Panel; to: (s
       <h2 className="mono">{fileName(file.path)}</h2>
       <Rich lines={explainFile(file, dependents.data?.incoming ?? [])} />
       <p className="row wrap"><Link className="button small" to={to('impact', `at=${file.id}`)}><Radar aria-hidden="true" />Check impact</Link></p>
-      <p className="muted">Select a line, or a definition in the outline, to have it explained. Written from the scan; no AI model is connected.</p>
+      <p className="muted">Select a line, or a definition in the outline, to have it explained. The text above is worked out from the scan.</p>
+      {file.content !== null && <AiExplanation nodeId={file.id} about="code" label="Explain with AI" />}
     </>
   )
 }
@@ -198,7 +200,7 @@ function SymbolPanel({ symbol, file, panel, to, flowId }: {
               <Link className="button small" to={to('flows', `start=${flowId}`)}><RouteIcon aria-hidden="true" />Follow the flow</Link>
             )}
           </p>
-          <p className="muted">Written from the scan; no AI model is connected.</p>
+          <AiExplanation nodeId={symbol.id} about="code" label="Explain with AI" />
         </>
       ) : (
         <>
