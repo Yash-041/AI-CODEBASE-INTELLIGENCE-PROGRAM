@@ -5,7 +5,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { MapEdge, MapNode } from './api'
-import { boxClass, count, edgeId, kindText, LAYERS, linkLook, linkText, plural } from './format'
+import { boxClass, edgeId, kindText, LAYERS, linkLook, linkText, plural } from './format'
 import { BoxFace } from './icons'
 import { useMoved } from './useMoved'
 import { draw, labeller, labelSpot, layout, roundedPath, SMALL, type Layout, type Line } from './mapLayout'
@@ -19,6 +19,7 @@ interface Props {
   lit: Set<string> | null // everything else is dimmed
   litEdges: Set<string> | null
   center: string | null
+  moving: boolean // light runs along the lines
   onSelect: (selection: Selection) => void
   onToggle: (id: string) => void
 }
@@ -49,24 +50,34 @@ const Box = memo(function Box({ data, selected }: NodeProps<Node<BoxData>>) {
   )
 })
 
-// Without a path the line finds its own way, because one of its boxes has been moved.
-type LineData = { path?: string; label?: { x: number; y: number } }
+// Without a path the line finds its own way, because one of its boxes has been moved. It then leaves and
+// arrives where it did before, given from the middle of the side, and turns where few others do.
+type LineData = { path?: string; label?: { x: number; y: number }; twoWay: boolean; from: number; to: number; turn: number }
 
 const Arrow = memo(function Arrow(props: EdgeProps<Edge<LineData>>) {
   const { data, label, markerStart, markerEnd, interactionWidth } = props
-  const [path, x, y] = getSmoothStepPath({ ...props, borderRadius: 10 })
+  const [path, x, y] = getSmoothStepPath({
+    ...props, borderRadius: 10, sourceY: props.sourceY + data!.from, targetY: props.targetY + data!.to,
+    stepPosition: 0.25 + data!.turn * 0.5, offset: 16 + data!.turn * 48,
+  })
+  const way = data!.path ?? path
   return (
-    <BaseEdge
-      path={data!.path ?? path}
-      markerStart={markerStart}
-      markerEnd={markerEnd}
-      interactionWidth={interactionWidth}
-      label={label}
-      labelX={data!.path ? data!.label?.x : x}
-      labelY={data!.path ? data!.label?.y : y}
-      labelBgPadding={[7, 3]}
-      labelBgBorderRadius={9}
-    />
+    <>
+      {/* Light that runs from the source to the target, under the label */}
+      <path className="pulse" d={way} />
+      {data!.twoWay && <path className="pulse back" d={way} />}
+      <BaseEdge
+        path={way}
+        markerStart={markerStart}
+        markerEnd={markerEnd}
+        interactionWidth={interactionWidth}
+        label={label}
+        labelX={data!.path ? data!.label?.x : x}
+        labelY={data!.path ? data!.label?.y : y}
+        labelBgPadding={[7, 3]}
+        labelBgBorderRadius={9}
+      />
+    </>
   )
 })
 const EMPTY = { nodes: [], lines: [], boxes: new Map(), routes: new Map(), label: () => '' }
@@ -81,7 +92,7 @@ export function ArchitectureCanvas(props: Props) {
   )
 }
 
-function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdges, center, onSelect, onToggle }: Props) {
+function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdges, center, moving, onSelect, onToggle }: Props) {
   const flow = useReactFlow()
   const [hovered, setHovered] = useState<{ node: MapNode; x: number; y: number } | null>(null)
   const [hoveredEdge, setHoveredEdge] = useState<{ id: string; x: number; y: number } | null>(null)
@@ -90,10 +101,9 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
   const [error, setError] = useState('')
   useEffect(() => {
     let current = true
-    const drawing = draw(wantedNodes, wantedEdges)
-    const { lines } = drawing
+    const lines = draw(wantedNodes, wantedEdges)
     const label = labeller(lines)
-    layout(wantedNodes, drawing, label).then(
+    layout(wantedNodes, lines, label).then(
       (result) => {
         if (!current) return
         setError('')
@@ -127,6 +137,8 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
         measured: { width, height }, // sizes come from the layout, so dragging need not wait for a measurement
         // Links run above open groups but below the boxes in them.
         zIndex: node.open ? 0 : 1000,
+        // The space inside an open group belongs to the map: dragging it moves the view. The title moves the group.
+        style: node.open ? { pointerEvents: 'none' } : undefined,
         selected: node.id === selectedNode,
         ariaLabel: `${node.label}, ${kindText(node)}${node.layer ? `, ${LAYERS[node.layer]}` : ''}`,
         data: { node, small: height === SMALL.height, dim: lit !== null && !lit.has(node.id), onToggle },
@@ -144,9 +156,19 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
     return result
   }, [nodes, moved])
 
+  // The middle of each box as first drawn, from the top of the map.
+  const middles = useMemo(() => {
+    const byId = new Map(nodes.map((n) => [n.id, n]))
+    const top = (n: MapNode): number => {
+      const parent = n.parent ? byId.get(n.parent) : undefined
+      return boxes.get(n.id)!.y + (parent ? top(parent) : 0)
+    }
+    return new Map(nodes.map((n) => [n.id, top(n) + boxes.get(n.id)!.height / 2]))
+  }, [nodes, boxes])
+
   const flowEdges = useMemo<Edge<LineData>[]>(
     () =>
-      lines.flatMap(({ id, edges, twoWay }) => {
+      lines.flatMap(({ id, edges, twoWay, hue }, i) => {
         const [e] = edges
         const route = routes.get(id)
         if (!route) return []
@@ -156,17 +178,21 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
         const bright = active || ids.some((i) => litEdges?.has(i))
         const marker = {
           type: MarkerType.ArrowClosed, width: 16, height: 16, markerUnits: 'userSpaceOnUse',
-          color: `var(--link-${bright && look !== 'REQUESTS' && look !== 'CONNECTS' ? 'bright' : look})`,
+          color: `var(--hue-${hue})`,
         }
         return [{
           id,
           type: 'arrow',
           source: e.source,
           target: e.target,
-          className: `link link-${look}${litEdges && !bright ? ' dim' : ''}${bright ? ' bright' : ''}`,
+          className: `link link-${look} hue-${hue}${litEdges && !bright ? ' dim' : ''}${bright ? ' bright' : ''}`,
           data: {
             path: edges.some((one) => displaced.has(one.source) || displaced.has(one.target)) ? undefined : roundedPath(route.points),
             label: labelSpot(route),
+            twoWay,
+            from: route.points[0].y - middles.get(e.source)!,
+            to: route.points.at(-1)!.y - middles.get(e.target)!,
+            turn: (i % 7) / 6,
           },
           label: label(e) || undefined,
           markerStart: twoWay ? marker : undefined,
@@ -176,20 +202,15 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
           ariaLabel: `Link: ${edges.map((one) => linkText(one.types)).join('; ')}`,
         }]
       }),
-    [lines, label, routes, displaced, selectedEdge, hoveredEdge, litEdges],
+    [lines, label, routes, middles, displaced, selectedEdge, hoveredEdge, litEdges],
   )
 
   const name = (id: string) => nodes.find((n) => n.id === id)?.label
   const selectLine = (id: string) => {
     const line = lines.find((l) => l.id === id)
     if (!line) return false
-    const own = line.edges.find((e) => e.source === selectedNode || e.target === selectedNode)
-    const [first] = line.edges
-    // A shared arrow has no single answer. Its frame lights up all of its links.
-    const frame = line.shared && !own
-      ? nodes.find((n) => n.id === (line.source === first.source ? first.target : first.source))?.parent
-      : null
-    onSelect(frame ? { node: frame } : { source: (own ?? first).source, target: (own ?? first).target })
+    const { source, target } = line.edges.find((e) => e.source === selectedNode) ?? line.edges[0]
+    onSelect({ source, target })
     return true
   }
   const hoveredLine = hoveredEdge && lines.find((l) => l.id === hoveredEdge.id)
@@ -217,7 +238,7 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
 
   return (
     <div
-      className="canvas"
+      className={moving ? 'canvas moving' : 'canvas'}
       onKeyDown={(event) => {
         const { id } = (event.target as HTMLElement).dataset
         if (!id || (event.key !== 'Enter' && event.key !== ' ')) return
@@ -270,15 +291,12 @@ function Canvas({ nodes: wantedNodes, edges: wantedEdges, selection, lit, litEdg
       {error && <p className="error notice" role="alert">{error}</p>}
       {hoveredEdge && hoveredLine && (
         <div className="tooltip" style={{ left: Math.max(4, hoveredEdge.x), top: hoveredEdge.y }}>
-          {hoveredLine.edges.slice(0, 4).map((e) => (
+          {hoveredLine.edges.map((e) => (
             <div key={edgeId(e)}>
               <strong>{name(e.source)} → {name(e.target)}</strong>{' '}
               <span className="muted">{linkText(e.types)}</span>
             </div>
           ))}
-          {hoveredLine.edges.length > 4 && (
-            <div className="muted">and {count(hoveredLine.edges.length - 4)} more that share this arrow</div>
-          )}
         </div>
       )}
       {hovered && (

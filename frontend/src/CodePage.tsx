@@ -12,16 +12,23 @@ import {
   bytes, certainty, count, fileName, kindLabel, lineLink, plural, reason, routePath, unresolvedReason,
 } from './format'
 import { KindIcon } from './icons'
+import { seen } from './motion'
 import { Rich } from './Rich'
 import { CopyButton, Empty, Failure, Skeleton, Tabs } from './ui'
 import { dependentsQuery, fileQuery, symbolQuery, useKeyFiles, useWorkspace } from './workspace'
+import { Splitter } from './Splitter'
+import { usePane } from './usePane'
 
 export default function CodePage() {
   const id = useParams().id
   const fileId = useLocation().pathname.startsWith('/files/') ? id! : ''
   const work = useWorkspace()
   const file = useQuery(fileQuery(fileId))
-  const [tree, setTree] = useState(!fileId || innerWidth > 900) // on a phone the file comes first
+  const files = usePane('code-files', 'left', { least: 180 })
+  const [phone] = useState(innerWidth <= 900)
+  const [onPhone, setOnPhone] = useState(!fileId) // on a phone the file comes first
+  const tree = phone ? onPhone : files.open
+  const setTree = phone ? setOnPhone : files.toggle
   const navigate = useNavigate()
   // The scan of the file on screen, which may be older than the newest one.
   const runId = file.data?.analysis_run_id ?? work.run?.id
@@ -30,7 +37,7 @@ export default function CodePage() {
   }, [file.data])
   if (work.error) return <div className="page"><Failure error={work.error} /></div>
   return (
-    <div className="workbench code" data-tree={tree}>
+    <div className="workbench code" {...files.frame} data-list={tree}>
       <title>{file.data ? fileName(file.data.path) : 'Code explorer'}</title>
       <aside className="list-pane" aria-label="Files">
         <div className="pane-head">
@@ -45,6 +52,7 @@ export default function CodePage() {
           {runId ? <FileTree key={runId} runId={runId} current={file.data?.path} /> : <Skeleton rows={8} />}
         </div>
       </aside>
+      <Splitter pane={files} label="the files" />
       {fileId
         ? file.error ? <div className="pad"><Failure error={file.error} /></div>
           : file.data ? <FileView key={fileId} file={file.data} onTree={() => setTree(!tree)} tree={tree} to={work.to} />
@@ -60,7 +68,7 @@ function NoFile({ runId }: { runId: string }) {
     <div className="start">
       <h1>Open a file to read it with its links</h1>
       <p className="muted">Pick one from the tree, or begin with the files that the rest of the code leans on.</p>
-      <ul className="choices">
+      <ul className="choices cascade" ref={seen}>
         {files.map((f) => (
           <li key={f.file_id}>
             <Link to={`/files/${f.file_id}`}>
@@ -88,6 +96,7 @@ function FileView({ file, tree, onTree, to }: {
   const start = match ? Number(match[1]) : 0
   const end = match ? Number(match[2] ?? match[1]) : 0
   const [panel, setPanel] = useState<Panel>('explain')
+  const panelPane = usePane('code-explanation', 'right', { under: true })
   // Set while the reader marks lines, which are on screen already.
   const marking = useRef(false)
 
@@ -110,7 +119,7 @@ function FileView({ file, tree, onTree, to }: {
     .map(encodeURIComponent)
     .join('/')}${start ? `#L${start}-L${end}` : ''}`
   return (
-    <div className="work-body">
+    <div className="work-body" {...panelPane.frame}>
       <section className="stage" aria-label="File">
         <div className="toolbar">
           <button className="icon-button" aria-label={tree ? 'Hide the files' : 'Show the files'} aria-pressed={tree} onClick={onTree}>
@@ -145,6 +154,7 @@ function FileView({ file, tree, onTree, to }: {
           <Source content={file.content} language={file.language} start={start} end={end} onMark={mark} />
         )}
       </section>
+      <Splitter pane={panelPane} label="the explanation" />
       <aside className="inspector" aria-label="About this code">
         <Tabs
           label="About this code" value={panel} onChange={setPanel}

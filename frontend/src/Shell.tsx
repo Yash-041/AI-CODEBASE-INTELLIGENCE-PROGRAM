@@ -1,7 +1,7 @@
 import {
   FolderGit2, GitBranch, GitCommitHorizontal, Menu as MenuIcon, Moon, PanelLeft, Search, Settings, Sun, X,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { CommandPalette } from './CommandPalette'
@@ -12,8 +12,9 @@ import { SECTIONS } from './sections'
 import { setTheme, useResolvedTheme } from './theme'
 import { Menu } from './ui'
 import { forget, remember, repositoriesQuery, useWorkspace } from './workspace'
+import { Splitter } from './Splitter'
+import { usePane } from './usePane'
 
-const NARROW = 'codereveal:narrow-sidebar'
 
 export function ThemeButton() {
   const theme = useResolvedTheme()
@@ -21,7 +22,7 @@ export function ThemeButton() {
   return (
     <button
       className="icon-button swap" data-on={theme === 'light'} aria-label={`Use the ${next} theme`}
-      data-tip={`Use the ${next} theme`} onClick={() => setTheme(next)}
+      data-tip={`Use the ${next} theme`} onClick={(event) => setTheme(next, event.currentTarget)}
     >
       <Moon aria-hidden="true" />
       <Sun aria-hidden="true" />
@@ -32,7 +33,8 @@ export function ThemeButton() {
 export function Shell({ children }: { children: ReactNode }) {
   const work = useWorkspace()
   const { pathname } = useLocation()
-  const [narrow, setNarrow] = useState(localStorage.getItem(NARROW) === '1')
+  const side = usePane('sidebar', 'left', { least: 180, base: '--sidebar' })
+  const narrow = !side.open
   const [drawer, setDrawer] = useState(false)
   const [palette, setPalette] = useState(false)
 
@@ -54,8 +56,28 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const here = pathname.startsWith('/files/') ? 'code' : (pathname.split('/')[3] ?? '')
   const inRepo = !work.remembered
+
+  const nav = useRef<HTMLElement>(null)
+  const mark = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const place = (slide: boolean) => {
+      const { style } = mark.current!
+      const active = nav.current!.querySelector<HTMLElement>('[aria-current]')
+      style.transition = slide && !mark.current!.hidden ? '' : 'none'
+      mark.current!.hidden = !active
+      if (active) style.transform = `translateY(${active.offsetTop}px)`
+    }
+    place(mark.current!.style.transform !== '')
+    let first = true
+    const watch = new ResizeObserver(() => {
+      if (!first) place(false) // the labels went or came back
+      first = false
+    })
+    watch.observe(nav.current!)
+    return () => watch.disconnect()
+  }, [pathname, inRepo, work.repo])
   return (
-    <div className="shell" data-narrow={narrow}>
+    <div className="shell" style={side.frame.style} data-narrow={narrow}>
       <a className="skip" href="#main">Skip to content</a>
       <div className="scrim" data-open={drawer} onClick={() => setDrawer(false)} />
       <aside className="sidebar" data-open={drawer} onClick={(event) => (event.target as Element).closest('a') && setDrawer(false)}>
@@ -65,7 +87,8 @@ export function Shell({ children }: { children: ReactNode }) {
             <X aria-hidden="true" />
           </button>
         </div>
-        <nav aria-label="Main">
+        <nav aria-label="Main" ref={nav}>
+          <span className="nav-mark" ref={mark} aria-hidden="true" />
           <NavLink className="nav-item" to="/repositories" end data-tip="Repositories">
             <FolderGit2 aria-hidden="true" /><span>Repositories</span>
           </NavLink>
@@ -91,16 +114,14 @@ export function Shell({ children }: { children: ReactNode }) {
           </NavLink>
           <button
             className="nav-item only-large" aria-pressed={narrow} data-tip="Widen the sidebar"
-            onClick={() => {
-              localStorage.setItem(NARROW, narrow ? '0' : '1')
-              setNarrow(!narrow)
-            }}
+            onClick={() => side.toggle(narrow)}
           >
             <PanelLeft aria-hidden="true" /><span>Narrow the sidebar</span>
           </button>
         </div>
       </aside>
 
+      <Splitter pane={side} label="the sidebar" most={420} button={false} />
       <header className="topbar">
         <button className="icon-button only-small" aria-label="Open the menu" onClick={() => setDrawer(true)}>
           <MenuIcon aria-hidden="true" />

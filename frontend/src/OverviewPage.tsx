@@ -1,18 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, FolderSearch, RotateCw, Trash2 } from 'lucide-react'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, isActive, PACKAGES_LIMIT, type Analysis, type Architecture, type Layer, type Repository, type Summary } from './api'
-import { bytes, count, LAYERS, plural, reason, when } from './format'
+import { api, isActive, PACKAGES_LIMIT, type Analysis, type Repository, type Summary } from './api'
+import { bytes, count, plural, reason, when } from './format'
 import { Status } from './icons'
-import { Reveal } from './Reveal'
 import { ScanForm } from './ScanForm'
+import { seen } from './motion'
 import { ScanView } from './ScanView'
+import { SystemMap } from './SystemMap'
 import { BusyButton, Dialog, Empty, Failure, Skeleton } from './ui'
-import { firstMapQuery, forget, packagesQuery, useKeyFiles, useWorkspace } from './workspace'
-
-// Loaded on demand: it needs the layout engine of the map.
-const MapPreview = lazy(() => import('./MapPreview'))
+import { forget, packagesQuery, systemQuery, useWorkspace } from './workspace'
 
 export function OverviewPage() {
   const id = useParams().id!
@@ -24,10 +22,7 @@ export function OverviewPage() {
 
 function Overview({ repo, run, to }: { repo: Repository; run?: Analysis; to: (section?: string, query?: string) => string }) {
   const [scanning, setScanning] = useState(false)
-  // The map draws itself once, when the scan that the reader has been watching finishes.
-  const [watched, setWatched] = useState('')
   const active = isActive(run)
-  if (active && watched !== run!.id) setWatched(run!.id)
   const packages = useQuery({ ...packagesQuery(run?.id ?? ''), enabled: run?.status === 'completed' && !!run.summary?.graph })
   const frameworks = packages.data?.filter((p) => p.framework).map((p) => p.framework!) ?? []
 
@@ -65,7 +60,7 @@ function Overview({ repo, run, to }: { repo: Repository; run?: Analysis; to: (se
       {run?.status === 'cancelled' && <Empty icon={FolderSearch} title="This scan was cancelled">Nothing from it was kept.</Empty>}
       {run?.status === 'completed' && run.summary && (
         <Results
-          key={run.id} run={run} summary={run.summary} to={to} justDone={watched === run.id}
+          key={run.id} run={run} summary={run.summary} to={to}
           frameworks={frameworks} packages={packages.data}
         />
       )}
@@ -81,15 +76,13 @@ function warning(text: string): string {
   return plural(Number(n), word) + (n === '1' ? rest.replace(' were ', ' was ').replace(' look ', ' looks ') : rest)
 }
 
-function Results({ run, summary, to, justDone, frameworks, packages }: {
+function Results({ run, summary, to, frameworks, packages }: {
   run: Analysis
   summary: Summary
   to: (section?: string, query?: string) => string
-  justDone: boolean
   frameworks: string[]
   packages?: { name: string; files: number }[]
 }) {
-  const map = useQuery({ ...firstMapQuery(run.id), enabled: !!summary.graph })
   const calls = summary.graph?.calls
   const languages = [...summary.languages].sort((a, b) => b.lines - a.lines)
   const lines = languages.reduce((sum, l) => sum + l.lines, 0)
@@ -101,7 +94,10 @@ function Results({ run, summary, to, justDone, frameworks, packages }: {
         <p className="warnings">This scan was made by an older version. Scan again to get the map, flows and impact.</p>
       )}
 
-      <dl className="stats">
+      {summary.graph && <SystemMap run={run} to={to} />}
+
+      <div className="section-head size-head"><h2>Size of the code</h2></div>
+      <dl className="stats cascade" ref={seen}>
         <Stat name="Files" value={count(summary.files_discovered)} note={`${count(summary.files_included)} read, ${bytes(summary.bytes_included)}`} />
         <Stat name="Code modules" value={count(summary.files_parsed ?? 0)} note={plural(lines, 'line')} />
         <Stat name="Functions and classes" value={count(summary.symbols ?? 0)} note={summary.routes ? plural(summary.routes, 'API route') : 'No API routes found'} />
@@ -110,33 +106,8 @@ function Results({ run, summary, to, justDone, frameworks, packages }: {
           note={frameworks.slice(0, 3).join(', ') || 'No known framework'}
         />
       </dl>
-
-      {summary.graph && (
-        <section className="panel map-panel">
-          <div className="panel-head">
-            <h2>Architecture</h2>
-            <Link className="button small" to={to('architecture')}>Explore the map <ArrowRight aria-hidden="true" /></Link>
-          </div>
-          {map.isPending && <div className="preview"><Skeleton rows={1} height={280} /></div>}
-          {map.error && <Failure error={map.error} />}
-          {map.data?.nodes.length === 0 && (
-            <p className="muted pad">This scan found no code the map can draw. Notebooks, documents, settings and data files are not on it.</p>
-          )}
-          {!!map.data?.nodes.length && (
-            <>
-              <Reveal play={justDone}>
-                <Suspense fallback={<div className="preview"><Skeleton rows={1} height={280} /></div>}>
-                  <MapPreview data={map.data} to={to('architecture')} />
-                </Suspense>
-              </Reveal>
-              <Layers map={map.data} />
-            </>
-          )}
-        </section>
-      )}
-
-      <div className="overview-grid">
-        {!!map.data?.nodes.length && <KeyFiles run={run} to={to} />}
+      <div className="overview-grid cascade" ref={seen}>
+        {summary.graph && <FirstFiles run={run} to={to} />}
         <Card title="Languages" note="By lines of code">
           <Ranked items={languages.slice(0, 6).map((l) => ({ key: l.name, text: l.name, n: l.lines, note: `${share(l.lines, lines)}` }))} />
         </Card>
@@ -147,7 +118,7 @@ function Results({ run, summary, to, justDone, frameworks, packages }: {
         )}
         {!!calls?.total && (
           <Card title="How far the code could be followed" note={plural(calls.total, 'call')}>
-            <div className="split" aria-hidden="true">
+            <div className="split" aria-hidden="true" ref={seen}>
               <span className="linked" style={{ flexGrow: calls.resolved }} />
               <span className="external" style={{ flexGrow: calls.external }} />
               <span className="unlinked" style={{ flexGrow: calls.unresolved }} />
@@ -180,7 +151,10 @@ const share = (n: number, total: number) => {
 }
 
 const Stat = ({ name, value, note }: { name: string; value: string; note: string }) => (
-  <div><dt>{name}</dt><dd><strong>{value}</strong><span className="muted">{note}</span></dd></div>
+  <div><dt>{name}</dt><dd><strong>
+    <span className="sr-only">{value}</span>
+    <span className="digits" aria-hidden="true">{[...value].map((c, i) => <span key={i} style={{ '--at': i } as React.CSSProperties}>{c}</span>)}</span>
+  </strong><span className="muted">{note}</span></dd></div>
 )
 
 function Card({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
@@ -195,7 +169,7 @@ function Card({ title, note, children }: { title: string; note?: string; childre
 function Ranked({ items, mono }: { items: { key: string; text: string; n: number; note: string }[]; mono?: boolean }) {
   const most = Math.max(1, ...items.map((i) => i.n))
   return (
-    <ul className="ranked">
+    <ul className="ranked cascade" ref={seen}>
       {items.map((item) => (
         <li key={item.key}>
           <span className={mono ? 'mono' : ''}>{item.text}</span><span className="muted num">{item.note}</span>
@@ -206,35 +180,19 @@ function Ranked({ items, mono }: { items: { key: string; text: string; n: number
   )
 }
 
-function Layers({ map }: { map: Architecture }) {
-  const layers = (Object.keys(LAYERS) as Layer[]).filter((layer) => map.layers[layer])
+/** Where to start reading: the files that tie others together. */
+function FirstFiles({ run, to }: { run: Analysis; to: (section?: string, query?: string) => string }) {
+  const files = useQuery(systemQuery(run.id)).data?.first
+  if (!files?.length) return null
   return (
-    <div className="layers">
-      <div className="split" aria-hidden="true">
-        {layers.map((l) => <span key={l} className={`layer-${l}`} style={{ flexGrow: map.layers[l] }} />)}
-      </div>
-      <ul>
-        {layers.map((l) => (
-          <li key={l}><span className={`dot layer-${l}`} aria-hidden="true" />{LAYERS[l]} <span className="muted num">{count(map.layers[l]!)}</span></li>
-        ))}
-        <li className="muted">{plural(map.files_on_map, 'file')} on the map</li>
-      </ul>
-    </div>
-  )
-}
-
-function KeyFiles({ run, to }: { run: Analysis; to: (section?: string, query?: string) => string }) {
-  const files = useKeyFiles(run.id, 6)
-  if (!files.length) return null
-  return (
-    <Card title="Change these with care" note="The most connected files">
-      <ul className="key-files">
+    <Card title="Read these first" note="They tie the other files together">
+      <ul className="key-files cascade" ref={seen}>
         {files.map((f) => (
           <li key={f.file_id}>
             <Link className="plain mono" to={`/files/${f.file_id}`}>
               <span className="owner">{f.path.slice(0, f.path.lastIndexOf('/') + 1)}</span>{f.path.split('/').at(-1)}
             </Link>
-            <Link className="muted" to={to('impact', `at=${f.file_id}`)}>{plural(f.links, 'link')}<span className="sr-only">, check the impact</span></Link>
+            <Link className="muted" to={to('impact', `at=${f.file_id}`)}>uses {plural(f.uses, 'file')}<span className="sr-only">, check the impact</span></Link>
           </li>
         ))}
       </ul>

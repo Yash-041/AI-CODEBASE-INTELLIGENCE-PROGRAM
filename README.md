@@ -6,10 +6,11 @@ it are the evidence; AI only interprets them.
 **Status:** Stage 6 done. Connect a public GitHub repository, scan it at a pinned commit, then
 browse its files, search functions, classes, components and types, and follow what calls, imports,
 extends or handles what, each link with its source line, for Python and JavaScript/TypeScript. The
+overview shows the whole system as one 3D picture with a guided tour. The
 architecture map shows the applications, layers and outside systems, and opens down to files. The
 execution flows follow a route through its calls, and the impact analyzer shows what a change can
 reach. With an API key, an AI model explains code and answers questions, with links to the lines it
-used; without one, everything else still works.
+used, and plays how a feature works step by step; without one, everything else still works.
 
 ## Run it
 
@@ -137,12 +138,15 @@ as `memo(Page)` or `throttle(save)`.
 - A group shows its 39 most connected members and sums up the rest in one box. Search brings any file
   onto the map.
 - The page draws it with [ELK](https://github.com/kieler/elkjs) in a web worker: from left to right,
-  with right-angled arrows that go around the boxes. Links in both directions share one arrow, and
-  many boxes without links to each other form a block that shares one arrow per target. The look
+  with right-angled arrows that go around the boxes. Links in both directions share one arrow; every
+  other link has its own, with its own place on the side of a box, which grows to make room. The look
   follows the diagrams of [Archify](https://github.com/tt-a1i/archify); none of its code is used.
-- Boxes can be dragged; **Start view** puts them back.
-- The overview shows the first view of the same map as a still picture, laid out by the same
-  code. The code explorer colours code with [lowlight](https://github.com/wooorm/lowlight), loaded only
+- Lines that meet at a box get different colours, out of 11; with more lines than that, colours repeat.
+  The kind of link shows in the stroke: thick for requests, dotted for outside systems, dashed for
+  imports. Light runs along each line from the code that depends to what it depends on. **Moving
+  lines** turns it off, and it stays off for people whose system asks for less motion.
+- Boxes can be dragged, open groups by their title; dragging anywhere else moves the view; **Start view** puts them back.
+- The code explorer colours code with [lowlight](https://github.com/wooorm/lowlight), loaded only
   there; files over 300,000 characters stay plain.
 - Documents, settings and data files are not on the map. Database reads and writes are not told apart.
 
@@ -184,6 +188,27 @@ as `memo(Page)` or `throttle(save)`.
    was not shown, uses a name that is not in the evidence, or names nothing that its source
    mentions. The page says how many were dropped.
 
+**Explain this system**, on the overview, writes what the product is for, what each part does, why the parts are
+connected, and its 4 to 8 main features. The parts and links are not the model's: `architecture/parts.py` sums up the
+map as pages, servers and outside services, without AI, and `tour.py` lets the model write about those only. A text that
+names code it was not shown is dropped. A feature opens its execution flow, which asks the AI. If a frontend shows no
+request that the scan can read, its link to the backend is a guess and says "possibly".
+
+**Ask how a feature works**, on the page of execution flows, traces a feature as 5 to 8 steps and plays them
+in a 3D scene, drawn with [three.js](https://threejs.org). It grows as a graph: each step
+comes out of the one that leads to it, over a connection with square corners, so one step can lead to several.
+Earlier steps shrink but stay connected, and a click brings one back. The explanation can be hidden, stretched by
+its edge, or shown with the diagram on the full screen. At its foot, questions about the flow are answered from the
+code of its steps, most of all the one on show, and what else fits.
+Beside it stand the function of the step, its
+route, what it receives and returns, and its code. `for_flow` starts at the best matches and follows links both ways, so
+a question about a page also finds its API route and what that calls. The model writes the steps; the graph
+decides how each is linked to an earlier one. That is shown with the code of the step.
+
+The architecture page has a chat beside the map; a chosen box or arrow is what the next question is about. Without
+an AI key, the panel shows the facts about it instead. The model gets the boxes and arrows on screen, what is picked and
+the code found for the question. The boxes its answer names light up on the map in that order.
+
 - **These checks catch invented sources and names, not every misreading.** The links are there to check.
 - Nothing is sent until someone presses an AI button, or asks the assistant with **Answer with AI** on.
 - Repository text is marked as data that must not be obeyed, and known secret patterns are removed
@@ -199,7 +224,19 @@ as `memo(Page)` or `throttle(save)`.
 | `GET /ai` | whether a model is connected, and which |
 | `GET /nodes/{id}/explanation?about=code` | a kept explanation or null; `about=impact` for the risk of a change |
 | `POST /nodes/{id}/explanation?about=code` | the kept explanation, or a new one |
+| `GET /analyses/{id}/system` | the parts of the system, their links, the files to read first, and the kept text or null |
+| `POST /analyses/{id}/system` | the same with the text, written if there is none yet |
 | `POST /analyses/{id}/questions` | an answer to `question` |
+| `POST /analyses/{id}/architecture/questions` | an answer about the map as it is on screen, with the boxes it is about |
+| `POST /analyses/{id}/walkthrough` | how the feature in `question` works, as steps with their code |
+| `POST /analyses/{id}/walkthrough/questions` | an answer about the steps of a flow |
+
+## Panes
+
+Every pane has an edge to drag, as in an editor: the sidebar, the file tree, the list of flows and the panel on the
+right of each page. Dragged shut or closed with the arrow that is always on its edge, a pane hides; the arrow brings it back. A
+double-click restores the usual size, and the arrow keys work too. Sizes are kept in the browser for each page.
+On screens up to 900 pixels wide the panes lie below each other instead (1,000 on the overview).
 
 ## Third-party code in the frontend
 

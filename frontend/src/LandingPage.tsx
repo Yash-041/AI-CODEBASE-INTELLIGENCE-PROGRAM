@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Radar } from 'lucide-react'
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { Fragment, lazy, Suspense, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import type { Architecture, Impact } from './api'
 import { Mark } from './icons'
 import { impactSummary } from './impact'
+import { seen } from './motion'
 import { Reveal } from './Reveal'
 import sample from './sample.json'
 import { ThemeButton } from './Shell'
@@ -15,6 +16,7 @@ import { repositoriesQuery, useConnect } from './workspace'
 const DotGrid = lazy(() => import('./vendor/DotGrid'))
 const MapPreview = lazy(() => import('./MapPreview'))
 const ImpactGraph = lazy(() => import('./ImpactGraph'))
+const TITLE = 'Understand any codebase. Visually.'
 const EXAMPLES = ['fastapi/full-stack-fastapi-template', 'expressjs/express']
 
 export function LandingPage() {
@@ -48,7 +50,11 @@ export function LandingPage() {
           </Suspense>
         </div>
         <div className="hero-text">
-          <h1>Understand any codebase. Visually.</h1>
+          <h1 aria-label={TITLE}>
+            {TITLE.split(' ').map((word, i) => (
+              <Fragment key={word}><span aria-hidden="true" style={{ '--at': i } as CSSProperties}>{word}</span>{' '}</Fragment>
+            ))}
+          </h1>
           <p>
             Paste a public GitHub repository. You get a map of how it is wired, the path each request takes,
             and what breaks if you change a function.
@@ -92,7 +98,7 @@ export function LandingPage() {
         </figure>
       </section>
 
-      <section className="landing-part wide">
+      <section className="landing-part wide cascade" ref={seen}>
         <div className="landing-copy">
           <h2>What happens if I change this?</h2>
           <p>
@@ -106,7 +112,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      <section className="landing-part">
+      <section className="landing-part cascade" ref={seen}>
         <div className="landing-copy">
           <h2>Every answer has a line number</h2>
           <p>
@@ -114,7 +120,7 @@ export function LandingPage() {
             Where the source does not say, you see that too, not a guess.
           </p>
         </div>
-        <dl className="landing-list">
+        <dl className="landing-list cascade" ref={seen}>
           <div><dt>Reads in depth</dt><dd>Python, JavaScript and TypeScript, including React components</dd></div>
           <div><dt>Finds routes in</dt><dd>FastAPI, Flask, Django, Express, Fastify, Hono, Koa, NestJS and Next.js</dd></div>
           <div><dt>Never does</dt><dd>Run the repository’s code, or keep values that look like credentials</dd></div>

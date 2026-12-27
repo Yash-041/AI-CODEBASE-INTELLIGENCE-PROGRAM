@@ -20,7 +20,7 @@ export function SettingsPage() {
       <section>
         <div><h2>Theme</h2><p className="muted">Kept in this browser</p></div>
         <Tabs
-          label="Theme" value={theme} onChange={setTheme}
+          label="Theme" value={theme} onChange={(to) => setTheme(to, document.activeElement)}
           items={[{ value: 'dark', text: 'Dark' }, { value: 'light', text: 'Light' }, { value: 'system', text: 'Same as the system' }]}
         />
       </section>

@@ -264,7 +264,7 @@ class ArchitectureMap:
         return self.groups.get(group_id)
 
     def visible_links(self, shown: list[Visible]) -> dict[tuple[str, str], dict]:
-        """Links between boxes: the number of each type, and the best confidence."""
+        """Links between boxes: the number of each type, the best confidence and one place."""
         place: dict[uuid.UUID, str] = {}
         on_screen = {v.group.id for v in shown}
         for v in shown:
@@ -272,15 +272,21 @@ class ArchitectureMap:
                 place.update((file.id, v.group.id) for file in v.group.files)
         found: dict[tuple[str, str], dict] = {}
 
-        def add(source: str, target: str, kind: str, confidence: float, count: int) -> None:
-            link = found.setdefault((source, target), {"types": Counter(), "confidence": {}})
+        def add(source: str, target: str, kind: str, confidence: float, count: int, at) -> None:
+            link = found.setdefault(
+                (source, target), {"types": Counter(), "confidence": {}, "example": at, "most": 0}
+            )
+            if count > link["most"]:
+                link["example"], link["most"] = at, count
             link["types"][kind] += count
             link["confidence"][kind] = max(confidence, link["confidence"].get(kind, 0))
 
         for link in self.links:
             source, target = place.get(link.source), place.get(link.target)
             if source and target and source != target:
-                add(source, target, link.type, link.confidence, link.count)
+                file = self.files[link.source]
+                at = (file.path, file.id, None)
+                add(source, target, link.type, link.confidence, link.count, at)
         for use in self.uses:
             source = place.get(use.file)
             if source is None:
@@ -288,7 +294,7 @@ class ArchitectureMap:
                 chain = (owner, *owner.ancestors()) if owner else ()
                 source = next((g.id for g in chain if g.id in on_screen), None)
             if source:
-                add(source, use.service, "CONNECTS", 0.9, 1)
+                add(source, use.service, "CONNECTS", 0.9, 1, (use.path, use.file, use.line))
         return found
 
 

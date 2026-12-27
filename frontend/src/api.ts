@@ -332,12 +332,74 @@ export interface AiAnswer {
   model: string | null
   cached: boolean
 }
+export type Place = 'page' | 'server' | 'database' | 'ai' | 'queue' | 'mail' | 'file' | 'cloud'
+export interface WalkStep {
+  title: string
+  call: string | null
+  receives: string
+  returns: string
+  text: string
+  place: Place
+  name: string
+  kind: string
+  layer: Layer | null
+  path: string
+  file_id: string
+  start: number
+  end: number
+  sources: AiSource[]
+  link: { step: number; verb: string; back: boolean; certain: boolean } | null
+}
+export interface Walkthrough {
+  found: boolean
+  title: string
+  summary: string
+  steps: WalkStep[]
+  dropped: number
+  caveats: string[]
+  next_questions: string[]
+  model: string | null
+}
 export type AiAbout = 'code' | 'impact'
+
+/** The parts of the whole system, from the scan, and what the AI wrote about them. */
+export interface SystemPart {
+  key: string; model: Place; name: string; path: string; files: number
+  modules: { name: string; files: number; top: { file_id: string; path: string }[] }[]
+  packages: string[]
+  used_in: { file_id: string; path: string }[]
+}
+export interface SystemView {
+  parts: SystemPart[]
+  links: { source: string; target: string; verb: string; certain: boolean }[]
+  first: { file_id: string; path: string; uses: number; used_by: number }[]
+  story: {
+    purpose: string
+    parts: { part: string; role: string; text: string; files: { file_id: string; path: string }[] }[]
+    links: { source: string; target: string; text: string }[]
+    features: { title: string; text: string; question: string }[]
+    caveats: string[]
+    dropped: number
+    model: string
+  } | null
+}
+
+export interface NamedBox { id: string; label: string }
 
 export const api = {
   ai: () => request<AiStatus>('/ai'),
   explanation: (id: string, about: AiAbout) => request<AiAnswer | false>(`/nodes/${id}/explanation?about=${about}`),
   explain: (id: string, about: AiAbout) => request<AiAnswer>(`/nodes/${id}/explanation?about=${about}`, 'POST'),
+  walkthrough: (runId: string, question: string) =>
+    request<Walkthrough>(`/analyses/${runId}/walkthrough`, 'POST', { question }),
+  system: (runId: string) => request<SystemView>(`/analyses/${runId}/system`),
+  explainSystem: (runId: string) => request<SystemView>(`/analyses/${runId}/system`, 'POST'),
+  flowQuestion: (runId: string, body: {
+    question: string; at: number; steps: { file_id: string; start: number; end: number }[]; history: { question: string; answer: string }[]
+  }) => request<AiAnswer>(`/analyses/${runId}/walkthrough/questions`, 'POST', body),
+  mapQuestion: (runId: string, body: {
+    question: string; open: string[] | null; focus: string | null; picked: string[]; history: { question: string; answer: string }[]
+  }) => request<AiAnswer & { boxes: NamedBox[] }>(`/analyses/${runId}/architecture/questions`, 'POST', body),
   question: (runId: string, body: { question: string; file_id: string | null; history: { question: string; answer: string }[] }) =>
     request<AiAnswer>(`/analyses/${runId}/questions`, 'POST', body),
   repositories: () => request<Repository[]>('/repositories'),

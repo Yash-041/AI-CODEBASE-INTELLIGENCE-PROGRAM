@@ -68,7 +68,12 @@ def complete(client: httpx.Client, messages: list[dict], schema: dict) -> tuple[
     if status in (401, 403):
         raise AppError(502, "ai_key_rejected", "The AI service did not accept GROQ_API_KEY.")
     if status != 200:
-        log.warning("AI service answered %s", status)
+        # Only the short code: the message can quote the code that was sent.
+        try:
+            code = str(response.json()["error"]["code"])[:60]
+        except ValueError, KeyError, TypeError:
+            code = "no code"
+        log.warning("AI service answered %s (%s)", status, code)
         if status == 413:
             raise AppError(502, "ai_too_large", "This was too much code for one AI request.")
         raise AppError(502, "ai_failed", f"The AI service failed (status {status}). Try again.")

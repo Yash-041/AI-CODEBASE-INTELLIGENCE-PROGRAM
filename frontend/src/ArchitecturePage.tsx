@@ -1,16 +1,22 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Boxes, Code, Radar } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { ArrowRight, Boxes, Code, Info, Radar, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, type Analysis, type Layer, type MapEdge, type MapNode } from './api'
 import { ArchitectureCanvas, type Selection } from './ArchitectureCanvas'
+import { Composer, Thread } from './Chat'
 import { CodePicker } from './CodePicker'
 import {
-  certainty, count, edgeId, kindText, LAYERS, lineLink, LINK_TYPES, linkLook, linkText, plural, signalText,
+  certainty, count, edgeId, kindText, LAYERS, lineLink, LINK_TYPES, linkLook, linkText, plural, purposeOf, signalText,
 } from './format'
 import { filter, findPath } from './mapLayout'
 import { NeedsScan } from './NeedsScan'
-import { Empty, Failure, Skeleton, Tabs } from './ui'
+import { useChat, type Answer } from './threads'
+import { calm } from './tour'
+import { Empty, Failure, Menu, Skeleton, Tabs } from './ui'
+import { aiQuery } from './workspace'
+import { Splitter } from './Splitter'
+import { usePane } from './usePane'
 
 export default function ArchitecturePage() {
   return <NeedsScan>{(run, repo, to) => <><title>{`${repo.name} map`}</title><Explorer key={run.id} run={run} to={to} /></>}</NeedsScan>
@@ -52,6 +58,15 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
   const [pathTo, setPathTo] = useState('')
   const [start, setStart] = useState(0)
   const [view, setView] = useState<'map' | 'list'>('map')
+  const [moving, setMoving] = useState(localStorage.getItem('codereveal:moving-lines') !== 'off')
+
+  // The boxes that an answer is about light up one after another, until something else is chosen
+  const [told, setTold] = useState<{ ids: string[]; shown: number } | null>(null)
+  useEffect(() => {
+    if (!told || told.shown >= told.ids.length) return
+    const next = setTimeout(() => setTold({ ...told, shown: told.shown + 1 }), 650)
+    return () => clearTimeout(next)
+  }, [told])
 
   const map = useQuery({
     queryKey: ['architecture', run.id, open, focus],
@@ -71,8 +86,8 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
     [edges, picked, pathTo],
   )
   const { lit, litEdges } = useMemo(
-    () => highlight(nodes, edges, selection, direction, path),
-    [nodes, edges, selection, direction, path],
+    () => (told ? highlightAll(nodes, edges, told.ids.slice(0, told.shown)) : highlight(nodes, edges, selection, direction, path)),
+    [nodes, edges, selection, direction, path, told],
   )
   const shown = useMemo(() => {
     if (!isolate || !lit) return { nodes, edges }
@@ -82,6 +97,7 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
   const select = useCallback(
     (next: Selection) => {
       setPathTo('')
+      setTold(null)
       if (!next) setIsolate(false)
       change({ pick: next === null ? null : 'node' in next ? next.node : [next.source, next.target] })
     },
@@ -92,12 +108,33 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
       const now = (data?.nodes ?? []).filter((n) => n.open).map((n) => n.id)
       const next = now.includes(id) ? now.filter((i) => i !== id) : [...now, id]
       setIsolate(false)
+      setTold(null)
       // Opening something else ends the focus on a searched file.
       change({ open: next.length ? next : [''], focus: null, pick: id })
     },
     [data, change],
   )
 
+  const panel = usePane('architecture-details', 'right')
+  const ai = useQuery(aiQuery).data
+  const chat = useChat<Asked>(`map ${run.id}`, (question, at, history) =>
+    api.mapQuestion(run.id, { question, history, open: at.open, focus: at.focus, picked: at.pick }))
+  // The map may have changed since the question; the boxes of the answer are on the one from then.
+  const show = ({ boxes = [] }: Answer, at: Asked) => {
+    if (!boxes.length) return
+    change({ open: at.open, focus: at.focus, pick: null })
+    setView('map')
+    setTold({ ids: boxes.map((b) => b.id), shown: calm() ? boxes.length : 1 })
+  }
+  const ask = async (question: string, at: Asked, about: string) => {
+    const answer = await chat.send(question, at, about)
+    if (answer?.found && mounted.current) show(answer, at)
+  }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => void (mounted.current = false)
+  }, [])
   if (map.error) return <div className="page"><Failure error={map.error} retry={() => map.refetch()} /></div>
   if (!data) return <div className="pad"><Skeleton rows={1} height={480} /></div>
   const flip = (set: Set<string>, key: string) => {
@@ -107,12 +144,15 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
   }
   const selected = nodes.find((n) => n.id === picked)
   const link = selection && 'source' in selection ? edges.find((e) => edgeId(e) === edgeId(selection)) : null
+  const picks = selected ? [selected.id] : link ? [link.source, link.target] : []
+  const labels = picks.map((id) => nodes.find((n) => n.id === id)?.label)
+  const subject = labels.length ? labels.join(' → ') : 'this map'
   const types = new Set(data.edges.flatMap((e) => Object.keys(e.types)))
 
   const layers = (Object.keys(LAYERS) as Layer[]).filter((layer) => data.layers[layer])
   return (
     <div className="workbench">
-      <div className="work-body">
+      <div className="work-body" {...panel.frame}>
         <section className="stage" aria-label="Architecture">
           <h1 className="sr-only">Architecture explorer</h1>
           <div className="toolbar">
@@ -120,14 +160,39 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
               runId={run.id} label="Find a file, function or route on the map" placeholder="Find on the map"
               onPick={(hit) => {
                 setHiddenLayers((old) => new Set([...old].filter((l) => l !== hit.layer)))
+                setTold(null)
                 change({ focus: hit.file_id, pick: hit.file_id })
               }}
             />
             <button className="button small" onClick={() => {
+              setTold(null)
               change({ open: null, focus: null, pick: null })
               setStart((n) => n + 1)
             }}>Start view</button>
-            <button className="button small" onClick={() => change({ open: [''], focus: null, pick: null })}>Close all</button>
+            <button className="button small" onClick={() => {
+              setTold(null)
+              change({ open: [''], focus: null, pick: null })
+            }}>Close all</button>
+            <Menu label="How to read the map" className="map-help" chevron={false} trigger={<Info aria-hidden="true" />}>
+              {() => (
+                <>
+                  <h2>How to read the map</h2>
+                  <ul className="notes">
+                    <li>An arrow points from the code that depends to what it depends on</li>
+                    <li>{ai?.enabled ? 'Click a box or an arrow, then ask about it in the chat' : 'Click a box or an arrow to see the code behind it'}</li>
+                    <li>Double-click a box, or press its +, to look inside</li>
+                    <li>Drag a box, or the title of an open group, to move it. Drag anywhere else to move around. Start view puts everything back</li>
+                  </ul>
+                  <p className="muted">
+                    {count(data.files_on_map)} of {count(data.files_scanned)} files read are on the map; documents,
+                    settings and data files are not.{' '}
+                    {!!data.layers.other &&
+                      `${count(data.layers.other)} gave no sign of their layer and are left unclassified. `}
+                    {hiddenLayers.has('tests') && !!data.layers.tests && 'Tests are hidden until you tick them.'}
+                  </p>
+                </>
+              )}
+            </Menu>
             <span className="grow" />
             {map.isPlaceholderData && <span className="muted" role="status">Opening</span>}
             <Tabs label="View" value={view} onChange={setView} items={[{ value: 'map', text: 'Map' }, { value: 'list', text: 'List' }]} />
@@ -147,6 +212,7 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
               lit={lit}
               litEdges={litEdges}
               center={data.focus}
+              moving={moving}
               onSelect={select}
               onToggle={toggle}
             />
@@ -178,12 +244,25 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
                 <option value={0.75}>Likely or better</option>
                 <option value={0.9}>Direct evidence only</option>
               </select>
+              <label className="check">
+                <input
+                  type="checkbox" checked={moving}
+                  onChange={() => {
+                    localStorage.setItem('codereveal:moving-lines', moving ? 'off' : 'on')
+                    setMoving(!moving)
+                  }}
+                /> Moving lines
+              </label>
             </fieldset>
           </div>
         </section>
 
-        <aside className="inspector" aria-label="Details" aria-live="polite">
-          {selected ? (
+        <Splitter pane={panel} label={ai?.enabled ? 'the chat' : 'the details'} />
+        <aside className="inspector talk" aria-label={ai?.enabled ? 'Chat about the map' : 'Details'}>
+          <div className="panel-scroll">
+          <div aria-live="polite">
+          {/* With the chat, people ask instead of reading a list of facts. */}
+          {ai && !ai.enabled && (selected ? (
             <div className="fresh" key={selected.id}>
               <NodePanel
                 runId={run.id} node={selected} nodes={nodes} edges={edges} focus={focus} to={to}
@@ -222,28 +301,87 @@ function Explorer({ run, to }: { run: Analysis; to: To }) {
                 nodes={nodes} focus={focus} onSelect={select}
               />
             </div>
-          ) : (
+          ) : <p className="muted">Pick a box or an arrow to see the code behind it.</p>)}
+          {ai?.enabled && !chat.turns.length && (
             <>
-              <h2>How to read the map</h2>
-              <ul className="notes">
-                <li>An arrow points from the code that depends to what it depends on</li>
-                <li>Click a box or an arrow to see the code behind it</li>
-                <li>Double-click a box, or press its +, to look inside</li>
-                <li>Drag a box to move it; Start view puts everything back</li>
-              </ul>
-              <p className="muted">
-                {count(data.files_on_map)} of {count(data.files_scanned)} files read are on the map; documents,
-                settings and data files are not.{' '}
-                {!!data.layers.other &&
-                  `${count(data.layers.other)} gave no sign of their layer and are left unclassified. `}
-                {hiddenLayers.has('tests') && !!data.layers.tests && 'Tests are hidden until you tick them.'}
-              </p>
+              <h2>Ask about the architecture</h2>
+              <p className="muted">Pick a box or an arrow to ask about it, or ask about the whole map. The parts an answer is about light up.</p>
             </>
+          )}
+          </div>
+          <Thread
+            chat={chat} onSend={(...asked) => void ask(...asked)}
+            onAbout={(at) => {
+              setTold(null)
+              change({ open: at.open, focus: at.focus, pick: at.pick.length ? at.pick : null })
+            }}
+            none="The map and the code behind it do not answer that. Name a box, a file or a function."
+            extra={(answer, at) => !!answer.boxes?.length && (
+              <ol className="told-boxes" aria-label="Boxes of this answer">
+                {answer.boxes.map((box, i) => (
+                  <li key={box.id} data-lit={!!told && told.ids.slice(0, told.shown).includes(box.id)}>
+                    {i > 0 && <ArrowRight aria-hidden="true" />}
+                    <button title={`Choose ${box.label} on the map`} onClick={() => {
+                      setTold(null)
+                      change({ open: at.open, focus: at.focus, pick: box.id })
+                    }}>{box.label}</button>
+                  </li>
+                ))}
+                <li className="again"><button onClick={() => show(answer, at)}>Show on the map</button></li>
+              </ol>
+            )}
+          />
+          </div>
+          {ai?.enabled && picks.length > 0 && (
+            <div className="asking" key={subject}>
+              <span>About <strong>{subject}</strong></span>
+              {selected?.kind === 'file' && (
+                <>
+                  <Link className="icon-button" to={`/files/${selected.id}`} aria-label="Open the source" data-tip="Open the source"><Code aria-hidden="true" /></Link>
+                  <Link className="icon-button" to={to('impact', `at=${selected.id}`)} aria-label="Check impact" data-tip="Check impact"><Radar aria-hidden="true" /></Link>
+                </>
+              )}
+              <button className="icon-button" aria-label="Ask about the whole map" data-tip="Ask about the whole map" onClick={() => select(null)}><X aria-hidden="true" /></button>
+            </div>
+          )}
+          {ai?.enabled && (
+            <Composer
+              busy={chat.busy} label={`Question about ${subject}`} placeholder={`Ask about ${subject}`}
+              starters={picks.length === 2 ? STARTERS.arrow : picks.length ? STARTERS.box : chat.turns.length ? [] : STARTERS.map}
+              onSend={(text) => void ask(text, { open, focus, pick: picks }, subject)}
+            >
+              <p className="muted">Your question, the map and the matching code go to {ai.host}</p>
+            </Composer>
           )}
         </aside>
       </div>
     </div>
   )
+}
+
+/** What was on the map when a question was asked. */
+interface Asked { open: string[] | null; focus: string | null; pick: string[] }
+const STARTERS = {
+  map: ['Explain this architecture', 'Where should I start reading?', 'How does data reach the database?'],
+  box: ['What does this part do?', 'Why does it need the parts it points to?', 'What breaks if I change it?'],
+  arrow: ['Why is this arrow here?', 'What goes over from one to the other?'],
+}
+
+/** Several boxes with what is inside them, and the links from one to another. */
+function highlightAll(nodes: MapNode[], edges: MapEdge[], ids: string[]) {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  /** The box of the answer that this one lies in. */
+  const owner = (id: string) => {
+    for (let at: string | null | undefined = id; at; at = byId.get(at)?.parent) if (ids.includes(at)) return at
+  }
+  const lit = new Set(nodes.filter((n) => owner(n.id)).map((n) => n.id))
+  if (!lit.size) return { lit: null, litEdges: null }
+  for (const id of [...lit]) for (let at = byId.get(id)?.parent; at; at = byId.get(at)?.parent) lit.add(at)
+  const between = edges.filter((e) => {
+    const [from, to] = [owner(e.source), owner(e.target)]
+    return from && to && from !== to
+  })
+  return { lit, litEdges: new Set(between.map(edgeId)) }
 }
 
 /** The boxes and links that stay bright. Null when nothing is selected. */
@@ -331,6 +469,7 @@ function NodePanel({ runId, node, nodes, edges, focus, onSelect, onToggle, to }:
         {node.confidence !== null && node.confidence > 0 && certainty(node.confidence) &&
           ` (${certainty(node.confidence)})`}
       </p>
+      {purposeOf(node) && <p>{purposeOf(node)}.</p>}
       {node.path && <p><code>{node.path}</code></p>}
       {node.files > 0 && (
         <p className="muted">
@@ -377,7 +516,7 @@ function NodePanel({ runId, node, nodes, edges, focus, onSelect, onToggle, to }:
       {related('Used by', edges.filter((e) => e.target === node.id), (e) => e.source)}
       {data && node.kind !== 'file' && data.key_files.length > 0 && (
         <>
-          <h3>Most connected files</h3>
+          <h3>Read these first</h3>
           <ul className="facts">
             {data.key_files.map((f) => (
               <li key={f.file_id}>

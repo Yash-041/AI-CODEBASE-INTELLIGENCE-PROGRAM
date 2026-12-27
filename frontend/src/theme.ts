@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { spread } from './motion'
 
 export type Theme = 'dark' | 'light' | 'system'
 const KEY = 'codereveal:theme'
@@ -21,9 +22,11 @@ export function applyTheme() {
 }
 light.addEventListener('change', applyTheme)
 
-export function setTheme(theme: Theme) {
+export function setTheme(theme: Theme, from?: Element | null) {
+  const before = resolved()
   localStorage.setItem(KEY, theme)
-  applyTheme()
+  if (resolved() === before) applyTheme()
+  else spread(applyTheme, from)
 }
 
 const subscribe = (run: () => void) => {

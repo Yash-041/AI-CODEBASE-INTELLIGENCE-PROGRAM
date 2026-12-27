@@ -129,6 +129,9 @@ def get_details(run: OwnedRun, db: Db, id: GroupId, focus: Focus = None) -> Arch
     ][:20]  # fmt: skip
     weights = {f.id: found.groups[str(f.id)].weight for f in group.files}
     key = sorted(group.files, key=lambda f: (-weights[f.id], f.path))[:KEY_FILES]
+    # A file that only others use, such as a set of icons, is not where to start reading.
+    active = {link.source for link in found.links}
+    key.sort(key=lambda f: f.id not in active)
     return ArchitectureDetails(
         id=group.id,
         languages=Counter(f.language or "Other" for f in group.files),

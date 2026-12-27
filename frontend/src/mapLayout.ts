@@ -3,9 +3,10 @@ import ElkWorker from 'elkjs/lib/elk-worker.min.js?worker'
 import type { Architecture, MapEdge, MapNode } from './api'
 import { edgeId, linkLabel, linkLook } from './format'
 
-const BOX = { width: 212, height: 78 }
-export const SMALL = { width: 212, height: 40 } // for boxes without links, and in crowds
+const BOX = { width: 212, height: 84 }
+export const SMALL = { width: 212, height: 40 } // for boxes without links
 const GAP = 22
+const LANE = 14 // between two lines on the side of a box
 const SMALL_GAP = 12
 const PADDING = 28
 const HEADER = 52
@@ -19,64 +20,26 @@ export interface Layout {
 /** One arrow on the map. It may stand for several links. */
 export interface Line {
   id: string
-  source: string // a box or a crowd
+  source: string
   target: string
-  edges: MapEdge[] // the first gives the arrow its look
+  edges: MapEdge[] // the first gives the arrow its look; the second goes back
   twoWay: boolean
-  shared: boolean // by several boxes of a crowd
   forward: boolean // follows the usual order of the layers
-}
-export interface Drawing {
-  lines: Line[]
-  crowds: Map<string, MapNode[]> // by id: boxes drawn as one block, and the arrows that they share
+  hue: number // its colour, to tell it from the lines around it
 }
 
 const ORDER = ['frontend', 'backend', 'data']
-const CROWD = 9 // fewer boxes than this fit in a column
 const parentIn = (byId: Map<string, MapNode>, node: MapNode) =>
   // A filter may hide the parent but not the child.
   node.parent && byId.has(node.parent) ? node.parent : null
 
-/** Many boxes in one frame without links between them. */
-function findCrowds(nodes: MapNode[], edges: MapEdge[]): Drawing['crowds'] {
-  const byId = new Map(nodes.map((n) => [n.id, n]))
-  const chain = (id: string) => {
-    const result = []
-    for (let at: string | null = id; at; at = parentIn(byId, byId.get(at)!)) result.push(at)
-    return result
-  }
-  const linked = new Set<string>()
-  const related = new Set<string>()
-  for (const { source, target } of edges) {
-    const [from, to] = [chain(source), chain(target)]
-    linked.add(source).add(target)
-    const common = from.find((id) => to.includes(id))
-    for (const side of [from, to]) {
-      const child = common ? side[side.indexOf(common) - 1] : side.at(-1)
-      if (child) related.add(child)
-    }
-  }
-  const crowds: Drawing['crowds'] = new Map()
-  for (const node of nodes) {
-    if (node.open || !linked.has(node.id) || related.has(node.id)) continue
-    const id = `crowd of ${parentIn(byId, node) ?? 'the map'}`
-    crowds.set(id, [...(crowds.get(id) ?? []), node])
-  }
-  return new Map([...crowds].filter(([, members]) => members.length >= CROWD))
-}
-
-/**
- * Turns links into as few arrows as possible. Code that depends on each other gets one arrow with
- * two heads, and the boxes of a crowd share one arrow for each target.
- */
-export function draw(nodes: MapNode[], edges: MapEdge[]): Drawing {
-  const crowds = findCrowds(nodes, edges)
-  const crowdOf = new Map([...crowds].flatMap(([id, members]) => members.map((n) => [n.id, id])))
+/** One arrow for each pair of boxes. Code that depends on each other gets one with two heads. */
+export function draw(nodes: MapNode[], edges: MapEdge[]): Line[] {
   const rank = new Map(nodes.map((n) => [n.id, ORDER.indexOf(n.layer ?? '')]))
   const byId = new Map(edges.map((e) => [edgeId(e), e]))
   const total = (e: MapEdge) => Object.values(e.types).reduce((a, b) => a + b, 0)
   const plain = (e: MapEdge) => ['code', 'IMPORTS'].includes(linkLook(e.types))
-  const lines = new Map<string, Line>()
+  const lines: Line[] = []
   for (const edge of edges) {
     const [from, to] = [rank.get(edge.source)!, rank.get(edge.target)!]
     const ordered = from >= 0 && to >= 0 && from !== to
@@ -86,18 +49,27 @@ export function draw(nodes: MapNode[], edges: MapEdge[]): Drawing {
       ? from < to
       : !back || total(edge) > total(back) || (total(edge) === total(back) && edge.source < edge.target)
     if (back && !first) continue // drawn with the other one
-    const source = crowdOf.get(edge.source) ?? edge.source
-    const target = crowdOf.get(edge.target) ?? edge.target
-    const shared = source !== edge.source || target !== edge.target
-    const id = shared ? `${source} > ${target} ${linkLook(edge.types)}` : edgeId(edge)
-    const line = lines.get(id) ?? {
-      id, source, target, edges: [], twoWay: false, shared, forward: ordered && from < to,
-    }
-    line.edges.push(edge, ...(back ? [back] : []))
-    line.twoWay ||= !!back
-    lines.set(id, line)
+    lines.push({
+      id: edgeId(edge), source: edge.source, target: edge.target, edges: back ? [edge, back] : [edge],
+      twoWay: !!back, forward: ordered && from < to, hue: 0,
+    })
   }
-  return { lines: [...lines.values()], crowds }
+  return colour(lines)
+}
+
+export const HUES = 11 // as many as .hue-* in map.css
+
+/** Lines that meet at a box get different colours, and every colour is used about equally often. */
+function colour(lines: Line[]): Line[] {
+  lines.forEach((line, i) => {
+    const cost = Array.from({ length: HUES }, () => 0)
+    for (const other of lines.slice(0, i)) {
+      const ends = [other.source, other.target]
+      cost[other.hue] += ends.includes(line.source) || ends.includes(line.target) ? 100 : 1
+    }
+    line.hue = cost.indexOf(Math.min(...cost))
+  })
+  return lines
 }
 
 const MAX_LABELS = 8
@@ -126,7 +98,7 @@ const OPTIONS = {
   'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
   'elk.edgeRouting': 'ORTHOGONAL',
   'elk.json.edgeCoords': 'ROOT',
-  'elk.layered.mergeEdges': 'true',
+  'elk.layered.mergeEdges': 'false', // a shared stretch could show only one of the colours
   'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
   'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
   'elk.layered.thoroughness': '20',
@@ -134,7 +106,7 @@ const OPTIONS = {
 
 /** Places boxes from left to right along their links, and routes the links around the boxes. */
 export async function layout(
-  nodes: MapNode[], { lines, crowds }: Drawing, label: (edge: MapEdge) => string,
+  nodes: MapNode[], lines: Line[], label: (edge: MapEdge) => string,
 ): Promise<Layout> {
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const children = new Map<string | null, MapNode[]>()
@@ -143,9 +115,11 @@ export async function layout(
     children.set(parent, [...(children.get(parent) ?? []), node])
   }
   const linked = new Set(lines.flatMap((line) => line.edges).flatMap((e) => [e.source, e.target]))
+  // A box grows with its lines, so that each has its own place on the side.
+  const ends = (id: string) =>
+    Math.max(lines.filter((l) => l.source === id).length, lines.filter((l) => l.target === id).length)
   const grids = new Map<string, { members: MapNode[]; columns: number }>()
 
-  const crowded = new Set([...crowds.values()].flat())
   const grid = (id: string, members: MapNode[], shape: number): ElkNode => {
     const columns = Math.max(1, Math.round(Math.sqrt(members.length * shape)))
     const rows = Math.ceil(members.length / columns)
@@ -160,7 +134,7 @@ export async function layout(
   const contents = (parent: string | null): ElkNode[] => {
     const members = children.get(parent) ?? []
     const plain = (n: MapNode) => !children.has(n.id) && !linked.has(n.id)
-    const result: ElkNode[] = members.filter((n) => !plain(n) && !crowded.has(n)).map((node) =>
+    const result: ElkNode[] = members.filter((n) => !plain(n)).map((node) =>
       children.has(node.id)
         ? {
             id: node.id,
@@ -173,10 +147,8 @@ export async function layout(
               'elk.padding': `[top=${HEADER},left=${PADDING},bottom=${PADDING},right=${PADDING}]`,
             },
           }
-        : { id: node.id, ...BOX },
+        : { id: node.id, width: BOX.width, height: Math.max(BOX.height, ends(node.id) * LANE) },
     )
-    const crowd = `crowd of ${parent ?? 'the map'}`
-    if (crowds.has(crowd)) result.push(grid(crowd, crowds.get(crowd)!, 0.4))
     // Boxes without links would form one long column. They share a grid instead.
     const alone = members.filter(plain)
     if (alone.length > 0) result.push(grid(`grid of ${parent ?? 'the map'}`, alone, 0.25))

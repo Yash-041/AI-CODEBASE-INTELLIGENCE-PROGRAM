@@ -8,6 +8,7 @@ import { App } from './App'
 import './index.css'
 import './pages.css'
 import './map.css'
+import './motion.css'
 import { applyTheme } from './theme'
 
 applyTheme()

@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import type { Architecture } from './api'
 import { boxClass, linkLook } from './format'
 import { BoxFace } from './icons'
-import { draw, filter, labeller, labelSpot, layout, roundedPath, SMALL } from './mapLayout'
+import { draw, filter, HUES, labeller, labelSpot, layout, roundedPath, SMALL } from './mapLayout'
 
 const READABLE = 0.5 // below this scale the preview scrolls sideways instead of shrinking
 const HIDDEN = new Set(['tests']) // as on the map itself
 
 /** The first view of the map as a still picture. The map page has the usable one. */
-export default function MapPreview({ data, to }: { data: Architecture; to?: string }) {
+export default function MapPreview({ data }: { data: Architecture }) {
   const { nodes, edges } = useMemo(() => filter(data, HIDDEN), [data])
   const [picture, setPicture] = useState<Awaited<ReturnType<typeof place>> | null>(null)
   const [failed, setFailed] = useState(false)
@@ -41,8 +40,6 @@ export default function MapPreview({ data, to }: { data: Architecture; to?: stri
     : 1
   return (
     <div className="preview" ref={frame} aria-hidden="true">
-      {/* The button above goes to the same place, so this one is only for the mouse. */}
-      {to && <Link className="cover" to={to} tabIndex={-1} aria-hidden="true" />}
       {failed && <span className="muted">The preview could not be drawn. The map has a list view.</span>}
       {!picture && !failed && <span className="muted">Drawing the map…</span>}
       {picture && space.width > 0 && (
@@ -51,25 +48,25 @@ export default function MapPreview({ data, to }: { data: Architecture; to?: stri
             {picture.boxes.filter((b) => b.node.open).map(drawBox)}
             <svg width={picture.width} height={picture.height}>
               <defs>
-                {['REQUESTS', 'CONNECTS', 'code', 'IMPORTS'].map((look) => (
+                {Array.from({ length: HUES }, (_, hue) => (
                   <marker
-                    key={look} id={`tip-${look}`} className={`link-${look}`} viewBox="0 0 10 10" refX="9" refY="5"
+                    key={hue} id={`tip-${hue}`} className={`hue-${hue}`} viewBox="0 0 10 10" refX="9" refY="5"
                     markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"
                   >
                     <path d="M0 0 10 5 0 10z" fill="var(--link)" />
                   </marker>
                 ))}
               </defs>
-              {picture.lines.map(({ id, look, path, twoWay }) => (
+              {picture.lines.map(({ id, look, hue, path, twoWay }) => (
                 <path
-                  key={id} className={`wire link-${look}`} d={path}
-                  markerEnd={`url(#tip-${look})`} markerStart={twoWay ? `url(#tip-${look})` : undefined}
+                  key={id} className={`wire link-${look} hue-${hue}`} d={path}
+                  markerEnd={`url(#tip-${hue})`} markerStart={twoWay ? `url(#tip-${hue})` : undefined}
                 />
               ))}
             </svg>
             {picture.boxes.filter((b) => !b.node.open).map(drawBox)}
-            {picture.lines.filter((line) => line.text).map(({ id, look, text, spot }) => (
-              <div key={id} className={`wire-label link-${look}`} style={{ left: spot.x, top: spot.y }}>{text}</div>
+            {picture.lines.filter((line) => line.text).map(({ id, hue, text, spot }) => (
+              <div key={id} className={`wire-label hue-${hue}`} style={{ left: spot.x, top: spot.y }}>{text}</div>
             ))}
           </div>
         </div>
@@ -89,9 +86,9 @@ const drawBox = ({ node, x, y, width, height }: Placed) => (
 )
 
 async function place(nodes: Architecture['nodes'], edges: Architecture['edges']) {
-  const drawing = draw(nodes, edges)
-  const label = labeller(drawing.lines)
-  const { boxes, routes } = await layout(nodes, drawing, label)
+  const lines = draw(nodes, edges)
+  const label = labeller(lines)
+  const { boxes, routes } = await layout(nodes, lines, label)
   const at = new Map<string, { x: number; y: number }>()
   const placed = nodes.map((node) => {
     const box = boxes.get(node.id)!
@@ -102,12 +99,12 @@ async function place(nodes: Architecture['nodes'], edges: Architecture['edges'])
   })
   return {
     boxes: placed,
-    lines: drawing.lines.flatMap(({ id, edges: links, twoWay }) => {
+    lines: lines.flatMap(({ id, edges: links, twoWay, hue }) => {
       const route = routes.get(id)
       if (!route) return []
       const look = linkLook(links[0].types)
       return [{
-        id, twoWay, look, path: roundedPath(route.points), text: label(links[0]), spot: labelSpot(route),
+        id, twoWay, look, hue, path: roundedPath(route.points), text: label(links[0]), spot: labelSpot(route),
       }]
     }),
     width: Math.max(...placed.map((b) => b.x + b.width)) + 12,

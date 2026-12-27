@@ -4,12 +4,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { Analysis, RouteHit } from './api'
 import { CodePicker } from './CodePicker'
+import { AskFlow, FlowStory } from './FlowStory'
 import { flowGraph, follow, type FlowStep } from './flow'
 import { count, fileName, lineLink, listing, plural, routePath, unresolvedReason, VERBS } from './format'
 import { GraphCanvas } from './GraphCanvas'
 import { NeedsScan } from './NeedsScan'
 import { Empty, Failure, Skeleton } from './ui'
 import { dependentsQuery, outgoingQuery, routesQuery, symbolQuery } from './workspace'
+import { Splitter } from './Splitter'
+import { usePane } from './usePane'
 
 export default function FlowsPage() {
   return <NeedsScan>{(run, _repo, to) => <Flows key={run.id} run={run} to={to} />}</NeedsScan>
@@ -21,21 +24,31 @@ function Flows({ run, to }: { run: Analysis; to: To }) {
   const [params, setParams] = useSearchParams()
   const routes = useQuery(routesQuery(run.id))
   const [filter, setFilter] = useState('')
+  const list = usePane('flow-list', 'left', { least: 200 })
   const start = params.get('start') ?? routes.data?.items.find((r) => r.handler_id)?.id ?? routes.data?.items[0]?.id ?? ''
   const choose = (id: string) =>
     setParams((old) => {
       const next = new URLSearchParams(old)
       next.set('start', id)
+      next.delete('ask')
+      return next
+    })
+  const asked = params.get('ask') ?? ''
+  const ask = (question: string) =>
+    setParams((old) => {
+      const next = new URLSearchParams(old)
+      next.set('ask', question)
       return next
     })
   const words = filter.trim().toLowerCase()
   const shown = (routes.data?.items ?? []).filter((r) => `${r.method} ${routePath(r)} ${r.handler}`.toLowerCase().includes(words))
   return (
-    <div className="workbench with-list">
+    <div className="workbench with-list" {...list.frame}>
       <title>Execution flows</title>
       <aside className="list-pane" aria-label="Where a flow starts">
         <div className="pane-head">
           <h1>Execution flows</h1>
+          <AskFlow key={asked} asked={asked} onAsk={ask} />
           <CodePicker runId={run.id} label="Start from any function" placeholder="Start from any function" onPick={(hit) => choose(hit.id)} />
         </div>
         {routes.isPending && <Skeleton rows={6} />}
@@ -47,7 +60,7 @@ function Flows({ run, to }: { run: Analysis; to: To }) {
               <input className="slim" aria-label="Filter the routes" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
             )}
             <ul className="route-list">
-              {shown.map((r) => <RouteRow key={r.id} route={r} current={r.id === start} onClick={() => choose(r.id)} />)}
+              {shown.map((r) => <RouteRow key={r.id} route={r} current={!asked && r.id === start} onClick={() => choose(r.id)} />)}
               {!shown.length && <li className="muted pad">No route matches</li>}
             </ul>
             {routes.data.total > routes.data.items.length && <p className="muted pad">The first {count(routes.data.items.length)} are listed. Search finds the rest.</p>}
@@ -57,8 +70,9 @@ function Flows({ run, to }: { run: Analysis; to: To }) {
           <p className="muted pad">This repository declares no API routes that the scan knows. Pick a function above to follow it.</p>
         )}
       </aside>
-      {start
-        ? <Flow key={start} id={start} to={to} onStart={choose} />
+      <Splitter pane={list} label="the list" />
+      {asked ? <FlowStory key={asked} runId={run.id} question={asked} onAsk={ask} />
+        : start ? <Flow key={start} id={start} to={to} onStart={choose} />
         : routes.data && <Empty icon={RouteIcon} title="Pick where to start">Search for a function on the left. Its calls are followed in the order they are written.</Empty>}
     </div>
   )
@@ -77,6 +91,7 @@ const RouteRow = ({ route, current, onClick }: { route: RouteHit; current: boole
 function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) => void }) {
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map())
   const [picked, setPicked] = useState<string | null>(null)
+  const panel = usePane('flow-panel', 'right', { under: true })
   const before = useQuery(dependentsQuery(id))
   const after = useQuery(outgoingQuery(id))
   const start = before.data?.node
@@ -120,7 +135,7 @@ function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) =
   }, [walk, picked])
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement).closest('input, select, textarea, dialog')) return
+      if ((event.target as HTMLElement).closest('input, select, textarea, dialog, [role="separator"]')) return
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
         event.preventDefault()
         move(event.key === 'ArrowRight' ? 1 : -1)
@@ -135,7 +150,7 @@ function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) =
   if (!flow || !graph || !start) return <div className="pad"><Skeleton rows={1} height={400} /></div>
   const at = walk.findIndex((s) => s.key === picked)
   return (
-    <div className="work-body">
+    <div className="work-body" {...panel.frame}>
       <section className="stage" aria-label="Flow">
         <div className="toolbar">
           <h2 className="mono">{start.name}</h2>
@@ -157,6 +172,7 @@ function Flow({ id, to, onStart }: { id: string; to: To; onStart: (id: string) =
           <li className="tone-outside"><i />Outside package</li>
         </ul>
       </section>
+      <Splitter pane={panel} label="the explanation" />
       <aside className="inspector" aria-label="Step" aria-live="polite">
         {step ? <StepPanel key={step.key} step={step} flow={flow.steps} to={to} onClose={() => setPicked(null)} onStart={onStart} />
           : <FlowSummary flow={flow.steps} />}

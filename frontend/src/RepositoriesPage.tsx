@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import type { Repository } from './api'
 import { count, plural, STAGES, when } from './format'
 import { Status } from './icons'
+import { seen } from './motion'
 import { Empty, Failure, Skeleton } from './ui'
 import { repositoriesQuery } from './workspace'
 
@@ -24,7 +25,7 @@ export function RepositoriesPage() {
           Connect a public GitHub repository to get its map, its execution flows and what each change reaches.
         </Empty>
       )}
-      {!!all.data?.length && <ul className="repos">{all.data.map((repo) => <Row key={repo.id} repo={repo} />)}</ul>}
+      {!!all.data?.length && <ul className="repos cascade" ref={seen}>{all.data.map((repo) => <Row key={repo.id} repo={repo} />)}</ul>}
     </div>
   )
 }

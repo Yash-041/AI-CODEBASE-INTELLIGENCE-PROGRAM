@@ -40,6 +40,8 @@ export const impactQuery = (id: string, depth: number) =>
   })
 export const packagesQuery = (runId: string) =>
   queryOptions({ queryKey: ['packages', runId], queryFn: () => api.packages(runId), staleTime: Infinity })
+export const systemQuery = (runId: string) =>
+  queryOptions({ queryKey: ['system', runId], queryFn: () => api.system(runId), staleTime: Infinity })
 export const routesQuery = (runId: string) =>
   queryOptions({ queryKey: ['routes', runId], queryFn: () => api.routes(runId), staleTime: Infinity })
 export const firstMapQuery = (runId: string) =>

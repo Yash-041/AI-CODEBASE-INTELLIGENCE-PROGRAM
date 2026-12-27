@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -415,3 +416,160 @@ class QuestionIn(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
     file_id: uuid.UUID | None = None  # the file on screen, for "this file"
     history: list[Turn] = Field(default=[], max_length=2)
+
+
+class NamedFile(BaseModel):
+    file_id: uuid.UUID
+    path: str
+
+
+class SystemModule(BaseModel):
+    name: str
+    files: int
+    top: list[FileSummary]
+
+
+class SystemPart(BaseModel):
+    key: str
+    model: Place  # the figure that stands for it
+    name: str
+    path: str
+    files: int
+    modules: list[SystemModule]
+    packages: list[str]
+    used_in: list[NamedFile]  # for a service
+
+
+class SystemLink(BaseModel):
+    source: str
+    target: str
+    verb: str
+    certain: bool
+
+
+class FirstFile(BaseModel):
+    file_id: uuid.UUID
+    path: str
+    uses: int  # files
+    used_by: int
+
+
+class ToldPart(BaseModel):
+    part: str
+    role: str
+    text: str
+    files: list[NamedFile]  # those that the text names
+
+
+class ToldLink(BaseModel):
+    source: str
+    target: str
+    text: str
+
+
+class Feature(BaseModel):
+    title: str
+    text: str
+    question: str  # asks for its execution flow
+
+
+class SystemStory(BaseModel):
+    """What the model wrote about the parts, which the scan found."""
+
+    purpose: str
+    parts: list[ToldPart]
+    links: list[ToldLink]
+    features: list[Feature]
+    caveats: list[str]
+    dropped: int
+    model: str
+
+
+class SystemView(BaseModel):
+    parts: list[SystemPart]
+    links: list[SystemLink]
+    first: list[FirstFile]
+    story: SystemStory | None  # null until someone asks for it
+
+
+class FlowSpot(BaseModel):
+    """The lines at which a step of a flow happens."""
+
+    file_id: uuid.UUID
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+
+
+class FlowQuestionIn(BaseModel):
+    """A question about a flow that is on show."""
+
+    question: str = Field(min_length=2, max_length=1000)
+    steps: list[FlowSpot] = Field(min_length=1, max_length=12)
+    at: int = Field(ge=0)  # the step on show, for "this step"
+    history: list[Turn] = Field(default=[], max_length=2)
+
+
+class MapQuestionIn(BaseModel):
+    """A question about the map, which is described as in the request that drew it."""
+
+    question: str = Field(min_length=2, max_length=1000)
+    open: list[Annotated[str, Field(max_length=2000)]] | None = Field(default=None, max_length=200)
+    focus: uuid.UUID | None = None
+    # The chosen box, or both ends of the chosen arrow.
+    picked: list[Annotated[str, Field(max_length=2000)]] = Field(default=[], max_length=2)
+    history: list[Turn] = Field(default=[], max_length=2)
+
+
+class NamedBox(BaseModel):
+    id: str
+    label: str
+
+
+class MapAnswer(AiAnswer):
+    boxes: list[NamedBox]  # what the answer is about, in the order of the work
+
+
+class StepLink(BaseModel):
+    """A link in the graph that leads to a step, which shows that the order is not a guess."""
+
+    step: int  # the earlier step, counted from 0
+    verb: str
+    back: bool  # the earlier step is used by this one
+    certain: bool
+
+
+Place = Literal["page", "server", "database", "ai", "queue", "mail", "file", "cloud"]
+
+
+class WalkStep(BaseModel):
+    title: str
+    call: str | None  # the function or request at its centre, if the evidence has it
+    receives: str
+    returns: str
+    text: str
+    place: Place  # who does the work
+    name: str  # the definition or file where it happens
+    kind: str
+    layer: str | None
+    path: str
+    file_id: uuid.UUID
+    start: int
+    end: int
+    sources: list[AiSource]
+    link: StepLink | None
+
+
+class Walkthrough(BaseModel):
+    found: bool
+    title: str
+    summary: str
+    steps: list[WalkStep]
+    dropped: int
+    caveats: list[str]
+    next_questions: list[str]
+    model: str | None
+    cached: bool
+
+
+class WalkthroughIn(BaseModel):
+    question: str = Field(min_length=2, max_length=500)

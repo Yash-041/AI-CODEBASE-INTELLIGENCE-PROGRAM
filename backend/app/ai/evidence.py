@@ -94,6 +94,14 @@ class Collector:
             self.items.append(Evidence(redact(title)[0], path, file_id, line, line))
             self.left -= cost
 
+    def take(self, others: list[Evidence]) -> None:
+        """Adds what was found elsewhere, as far as there is room."""
+        for e in others:
+            if e.text is None:
+                self.fact(e.title, e.path, e.file_id, e.start)
+            elif self.left > 600:
+                self.code(e.title, e.path, e.file_id, e.start, e.end, 1800)
+
 
 def _sure(confidence: float) -> str:
     return "" if confidence >= SURE else " (possible, not certain)"
@@ -248,7 +256,15 @@ def for_impact(db: Session, node: NodeOut, workspace_id: uuid.UUID) -> list[Evid
 
 # ---- a question in someone's own words
 
-STOP = set(
+# Common words of Hindi in Latin letters, as people type them.
+HINGLISH = set(
+    """aur bata batao batana bi bhi bolo chal chalta chalti dikhao hai hain ho hota hoti hua hui
+    hn hoon isme iska iski jab jata jati ka kaam kaha kahan kaise kam karo karta karte karti
+    ke kese ki kis kon kaun kya kyu kyun mein mera mere mujhe mujhko raha rahi rahe rha rhi rhe
+    se samjhao
+    samjha toh wala wali wo woh yaha yahan ye yeh""".split()
+)
+STOP = HINGLISH | set(
     """a about all an and any are as at be been by can code codebase could describe do does
     everything explain file find for from function functions get give go happen happens has
     have how i if in into is it its me method module modules my of on or other our please
@@ -256,7 +272,7 @@ STOP = set(
     use used uses using want was we what when where which who whose why will with word words
     work works would you class classes component change changes changing break breaks depend
     depends call calls called defined handled implemented located happened after before
-    between every each only when user clicked""".split()
+    between every each only when user clicked feature features process flow implement""".split()
 )
 OVERVIEW = re.compile(
     r"\b(overview|purpose|structure|architecture|stack|summar\w+|entry points?|get started"
@@ -287,6 +303,20 @@ ABOUT_ONE = re.compile(
     r"|delete|edit)|safe to \w+|impact of|callers of)\s+(the\s+)?(\w{4,})",
     re.IGNORECASE,
 )
+
+
+def language(question: str) -> str:
+    """The language to answer in, said outright because a model tends to follow the code."""
+    if re.search(r"[\u0900-\u097f]", question):
+        return "Hindi in Devanagari"
+    words = re.findall(r"[a-z]+", question.lower())
+    hindi = sum(w in HINGLISH and w not in ("se", "is", "me", "kis", "bi", "the") for w in words)
+    if hindi >= 2 or hindi and len(words) < 5:
+        return (
+            "spoken Hinglish (Hindi in Latin letters, with the usual English words; say aap to the "
+            "reader; full sentences such as: Aap message likh kar send dabate ho)"
+        )
+    return "the language of the question"
 
 
 def _split(name: str) -> list[str]:
@@ -600,7 +630,7 @@ VAGUE = {
 }  # fmt: skip
 
 
-def _between(c: Collector, ids: set[uuid.UUID]) -> None:
+def _between(c: Collector, ids: set[uuid.UUID], most: int = 14) -> None:
     """How the chosen pieces are linked to each other and to routes."""
     source, target = aliased(Node), aliased(Node)
     rows = c.db.execute(
@@ -616,10 +646,117 @@ def _between(c: Collector, ids: set[uuid.UUID]) -> None:
             ),
         )
         .order_by(File.path, source.start_line, source.name, target.name, Edge.type)
-        .limit(14)
+        .limit(most)
     )
     for a, b, edge, file in rows:
         c.fact(
             f"{a.name} {WORDS[edge.type]} {b.name}{_sure(edge.confidence)}",
             file.path, file.id, edge.evidence[0]["line"],
         )  # fmt: skip
+
+
+# ---- a feature from its beginning to its end
+
+HOPS = 5
+BUSY = 15  # code used from more places than this is a helper, not a step of one feature
+# How much of a match's score its neighbours get, along a link and against it.
+ALONG = {"CALLS": 0.8, "USES": 0.5, "RENDERS": 0.3, "REQUESTS": 0.95, "ROUTES_TO": 0.95}
+AGAINST = {"CALLS": 0.4, "USES": 0.3, "RENDERS": 0.2, "REQUESTS": 0.9, "ROUTES_TO": 0.95}
+
+
+def _activity(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, float]:
+    """More for code that does things and calls others, less for types that only describe data."""
+    calls = dict(
+        db.execute(
+            select(CallSite.caller_id, func.count(func.distinct(CallSite.callee)))
+            .where(CallSite.caller_id.in_(ids), CallSite.resolution != "external")
+            .group_by(CallSite.caller_id)
+        ).all()
+    )
+    kinds = dict(db.execute(select(Symbol.id, Symbol.kind).where(Symbol.id.in_(ids))).all())
+    least = {i: 0.8 if kinds.get(i) in ("function", "method") else 0.4 for i in ids}
+    return {i: least[i] + 0.2 * math.log2(1 + calls.get(i, 0)) for i in ids}
+
+
+def for_flow(db: Session, run: AnalysisRun, question: str) -> list[Evidence]:
+    """The code that fits the question, and what leads to it and follows from it."""
+    targets = [n for n in (_exact(db, run.id, name) for name in _written_names(question)) if n]
+    tests = bool(re.search(r"\btest", question, re.IGNORECASE))
+    spots = _search(db, run.id, _terms(question), tests)
+    best = spots[0].score if spots else 1.0
+    active = _activity(db, [s.symbol_id for s in spots[:40] if s.symbol_id])
+    scores = {s.symbol_id: s.score * active[s.symbol_id] for s in spots[:40] if s.symbol_id}
+    best = max(scores.values(), default=best)
+    scores = dict(sorted(scores.items(), key=lambda t: (-t[1], str(t[0])))[:12])
+    scores |= {n.id: best * 2 for n in targets if n.kind != "file"}
+
+    frontier = dict(sorted(scores.items(), key=lambda t: -t[1])[:5])
+    for _ in range(HOPS):
+        source, target = aliased(File), aliased(File)
+        from_node, to_node = aliased(Node), aliased(Node)
+        rows = db.execute(
+            select(Edge.source_id, Edge.target_id, Edge.type, source.path, target.path)
+            .join(from_node, from_node.id == Edge.source_id)
+            .join(to_node, to_node.id == Edge.target_id)
+            .join(source, source.id == from_node.file_id)
+            .join(target, target.id == to_node.file_id)
+            .where(
+                Edge.type.in_(ALONG),
+                or_(Edge.source_id.in_(frontier), Edge.target_id.in_(frontier)),
+            )
+        ).all()
+        used = dict(
+            db.execute(
+                select(Edge.target_id, func.count())
+                .where(Edge.target_id.in_({r[1] for r in rows}))
+                .group_by(Edge.target_id)
+            ).all()
+        )
+        reached: dict[uuid.UUID, float] = {}
+        for a, b, kind, a_path, b_path in rows:
+            if a in frontier and not is_test(b_path):
+                share = ALONG[kind] * (0.3 if used[b] > BUSY else 1)
+                reached[b] = max(reached.get(b, 0), frontier[a] * share)
+            if b in frontier and not is_test(a_path) and used[b] <= BUSY:
+                reached[a] = max(reached.get(a, 0), frontier[b] * AGAINST[kind])
+        better = {i: v for i, v in reached.items() if v > scores.get(i, 0) and v > best * 0.08}
+        scores |= better
+        frontier = dict(sorted(better.items(), key=lambda t: (-t[1], str(t[0])))[:20])
+        if not frontier:
+            break
+
+    nodes = db.execute(
+        select(Node, File.path).join(File, File.id == Node.file_id).where(Node.id.in_(scores))
+    ).all()
+    active = _activity(db, [n.id for n, _ in nodes])
+    # A match has its activity counted already; what it leads to has not.
+    seeds = {s.symbol_id for s in spots[:40]}
+    found = [
+        Spot(
+            n.name,
+            path,
+            n.file_id,
+            n.start_line,
+            n.end_line,
+            n.id,
+            scores[n.id] * (1 if n.id in seeds else active[n.id]),
+        )
+        for n, path in nodes
+        if n.kind != "route" and n.start_line and n.end_line
+    ]
+    # Code outside of any definition, such as a router table or a socket handler.
+    found += [s for s in spots[:12] if not s.symbol_id]
+    found.sort(key=lambda s: (-s.score, s.path, s.start, s.end))
+    c = Collector(db, left=MAX_CHARS - 1800)  # leaves room for the links
+    chosen: list[Spot] = []
+    for spot in found:
+        if len(chosen) == 14 or c.left < 500:
+            break
+        if any(s.path == spot.path and s.start <= spot.start and spot.end <= s.end for s in chosen):
+            continue
+        most = 3000 if len(chosen) < 2 else 1500 if len(chosen) < 5 else 750
+        if c.code(spot.title, spot.path, spot.file_id, spot.start, spot.end, most):
+            chosen.append(spot)
+    c.left += 1800
+    _between(c, {s.symbol_id for s in chosen if s.symbol_id}, 24)
+    return c.items

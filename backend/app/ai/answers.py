@@ -48,7 +48,7 @@ TASKS = {
 }
 
 
-def _object(**properties) -> dict:
+def obj(**properties) -> dict:
     return {
         "type": "object",
         "properties": properties,
@@ -57,15 +57,16 @@ def _object(**properties) -> dict:
     }
 
 
-def _list(items: dict) -> dict:
+def array(items: dict) -> dict:
     return {"type": "array", "items": items}
 
 
 INT, TEXT = {"type": "integer"}, {"type": "string"}
-CLAIM = _object(
+SOURCES = array(obj(evidence=INT, first_line=INT, last_line=INT))
+CLAIM = obj(
     text=TEXT,
     basis={"type": "string", "enum": ["code", "general"]},
-    sources=_list(_object(evidence=INT, first_line=INT, last_line=INT)),
+    sources=SOURCES,
 )
 # The blueprint's explanation format. Callers and dependencies are left to the graph, which knows.
 PARTS = {
@@ -75,18 +76,18 @@ PARTS = {
     "outputs": "What comes out",
     "data_and_side_effects": "What it reads or changes",
 }
-EXPLANATION = _object(
-    found={"type": "boolean"}, **{p: _list(CLAIM) for p in PARTS}, caveats=_list(TEXT)
+EXPLANATION = obj(
+    found={"type": "boolean"}, **{p: array(CLAIM) for p in PARTS}, caveats=array(TEXT)
 )
-REPLY = _object(
+REPLY = obj(
     found={"type": "boolean"},
-    statements=_list(CLAIM),
-    caveats=_list(TEXT),
-    next_questions=_list(TEXT),
+    statements=array(CLAIM),
+    caveats=array(TEXT),
+    next_questions=array(TEXT),
 )
 
 
-def _shown(evidence: list[Evidence]) -> str:
+def shown(evidence: list[Evidence]) -> str:
     parts = []
     for number, e in enumerate(evidence, 1):
         if e.text is None:
@@ -111,7 +112,7 @@ def build(
         {
             "role": "user",
             "content": f"Repository {repo.owner}/{repo.name} at commit {run.commit_sha[:12]}.\n\n"
-            f"<evidence>\n{_shown(evidence)}\n</evidence>\n{earlier}\n{task}",
+            f"<evidence>\n{shown(evidence)}\n</evidence>\n{earlier}\n{task}",
         },
     ]
 
@@ -125,7 +126,7 @@ COMMON = {
 }  # fmt: skip
 
 
-def _knows(name: str, corpus: str) -> bool:
+def knows(name: str, corpus: str) -> bool:
     """Whether a name of code occurs in what the model was given."""
     parts = re.findall(r"[a-z_$][\w$]{2,}", name.lower())
     return all(p in COMMON or p in corpus for p in parts)
@@ -139,14 +140,22 @@ def _covers(a: AiSource, b: AiSource) -> bool:
     return bool(a.path == b.path and a.start and b.start and a.start <= b.start and b.end <= a.end)
 
 
+def clean(text: str) -> str:
+    return " ".join(text.split())
+
+
+def clean_lines(texts: list[str], most: int = 3) -> list[str]:
+    return [line for line in map(clean, texts) if line][:most]
+
+
 def check(claim: dict, evidence: list[Evidence], corpus: str) -> AiClaim | None:
     """The claim with its real sources, or None if the evidence does not support it."""
-    text = " ".join(claim["text"].split())
+    text = clean(claim["text"])
     if not text:
         return None
     general = claim["basis"] == "general"
     names = re.findall(r"`([^`]+)`", text)
-    if not all(_knows(n, corpus) for n in names):
+    if not all(knows(n, corpus) for n in names):
         return None
     sources: list[AiSource] = []
     for given in claim["sources"]:
@@ -166,8 +175,8 @@ def check(claim: dict, evidence: list[Evidence], corpus: str) -> AiClaim | None:
     if general:
         return AiClaim(text=text, general=True, sources=[])
     # What is cited has to be about something that the statement names.
-    cited = _shown([e for e in evidence if any(_is_from(s, e) for s in sources)]).lower()
-    if not sources or (names and not any(_knows(n, cited) for n in names)):
+    cited = shown([e for e in evidence if any(_is_from(s, e) for s in sources)]).lower()
+    if not sources or (names and not any(knows(n, cited) for n in names)):
         return None
     # A line that lies in a longer cited piece adds nothing.
     kept = [s for s in sources if not any(_covers(o, s) for o in sources if o != s)]
@@ -175,7 +184,7 @@ def check(claim: dict, evidence: list[Evidence], corpus: str) -> AiClaim | None:
 
 
 def _checked(raw: dict, evidence: list[Evidence]) -> dict:
-    corpus = _shown(evidence).lower()
+    corpus = shown(evidence).lower()
     dropped, sections = 0, []
     named = (
         [(None, raw["statements"])]
@@ -192,10 +201,8 @@ def _checked(raw: dict, evidence: list[Evidence]) -> dict:
         "found": found,
         "sections": sections if found else [],
         "dropped": dropped,
-        "caveats": [c for c in (" ".join(c.split()) for c in raw["caveats"]) if c][:3],
-        "next_questions": [
-            q for q in (" ".join(q.split()) for q in raw.get("next_questions", [])) if q
-        ][:3],
+        "caveats": clean_lines(raw["caveats"]),
+        "next_questions": clean_lines(raw.get("next_questions", [])),
     }
 
 
@@ -208,7 +215,7 @@ def _key(messages: list[dict], schema: dict) -> str:
     return hashlib.sha256(whole.encode()).hexdigest()
 
 
-def _out(result: AiResult, evidence: list[Evidence], cached: bool) -> AiAnswer:
+def out(result: AiResult, evidence: list[Evidence], cached: bool) -> AiAnswer:
     return AiAnswer(
         **_checked(result.content, evidence),
         model=result.model,
@@ -226,21 +233,20 @@ def nothing_found() -> AiAnswer:
     )  # fmt: skip
 
 
-def answer(
+def ask(
     db: Session,
     repository_id: uuid.UUID,
     messages: list[dict],
     schema: dict,
-    evidence: list[Evidence],
     client: httpx.Client | None,
-) -> AiAnswer | None:
-    """The kept answer, or a new one. Without a client only a kept answer is given."""
+) -> tuple[AiResult, bool] | None:
+    """The kept result and True, or a new one. Without a client only a kept one is given."""
     key = _key(messages, schema)
     query = select(AiResult).where(AiResult.repository_id == repository_id, AiResult.key == key)
     kept = db.scalar(query)
     db.commit()  # do not hold the connection while the model writes
     if kept:
-        return _out(kept, evidence, True)
+        return kept, True
     if client is None:
         return None
     content, tokens = complete(client, messages, schema)
@@ -251,4 +257,16 @@ def answer(
         .on_conflict_do_nothing()
     )
     db.commit()
-    return _out(db.scalar(query), evidence, False)
+    return db.scalar(query), False
+
+
+def answer(
+    db: Session,
+    repository_id: uuid.UUID,
+    messages: list[dict],
+    schema: dict,
+    evidence: list[Evidence],
+    client: httpx.Client | None,
+) -> AiAnswer | None:
+    result = ask(db, repository_id, messages, schema, client)
+    return out(result[0], evidence, result[1]) if result else None

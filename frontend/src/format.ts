@@ -72,6 +72,29 @@ export const kindText = (node: MapNode) =>
     file: 'file', rest: 'less connected', database: 'database', queue: 'queue', service: 'service',
   })[node.kind]
 
+const LAYER_PURPOSE: Record<Layer, string> = {
+  frontend: 'What people see and use', backend: 'Answers requests', data: 'Shapes and stores data',
+  infrastructure: 'Builds and runs it', tests: 'Checks that it works', other: '',
+}
+// Names that mean the same in most projects. Any other folder is left without a line.
+const FOLDER_PURPOSE: Record<string, string> = {
+  components: 'Pieces of the screen', ui: 'Basic screen elements', pages: 'One file per screen', views: 'One file per screen', screens: 'One file per screen',
+  layouts: 'Frames around the pages', hooks: 'Shared screen logic', routes: 'Addresses and handlers', routers: 'API endpoints', api: 'API endpoints or calls',
+  controllers: 'Handle each request', middleware: 'Runs around each request', services: 'The main logic', models: 'Shape of the stored data',
+  schemas: 'Shape of data in and out', migrations: 'Changes to the database', alembic: 'Changes to the database', utils: 'Shared helpers', helpers: 'Shared helpers',
+  lib: 'Shared code', core: 'Shared base and settings', config: 'Settings', store: 'State or stored data', types: 'Shared types', tests: 'Checks that it works',
+  scripts: 'Tools run by hand', workers: 'Background work', tasks: 'Background work', assets: 'Images and styles', styles: 'Looks', auth: 'Sign-in and access',
+}
+/** One line on what a box is for, as far as its layer or a common name tells. */
+export const purposeOf = (node: MapNode): string =>
+  node.kind === 'layer' ? (LAYER_PURPOSE[node.layer as Layer] ?? '')
+  : node.kind === 'folder' ? (FOLDER_PURPOSE[node.label.split('/').at(-1)!.toLowerCase()] ?? '')
+  : node.kind === 'database' ? 'Keeps the data'
+  : node.kind === 'queue' ? 'Holds work for later'
+  : /^(Email server|Resend|SendGrid|Mailgun|Postmark)$/.test(node.label) ? 'Sends mail'
+  : /^(Groq|OpenAI|Anthropic|Google Gemini|Gemini|Mistral|Cohere|Ollama)$/.test(node.label) ? 'Runs the AI model'
+  : ''
+
 export const isOutside = (node: MapNode) => ['database', 'queue', 'service'].includes(node.kind)
 
 export const boxClass = (node: MapNode, small: boolean) =>

@@ -34,9 +34,10 @@ export function Dialog({ open, onClose, title, className = '', hideTitle, childr
 }
 
 /** A button that opens a small panel under itself. */
-export function Menu({ label, trigger, align = 'start', className = '', children }: {
+export function Menu({ label, trigger, align = 'start', className = '', chevron = true, children }: {
   label: string
   trigger: ReactNode
+  chevron?: boolean
   align?: 'start' | 'end'
   className?: string
   children: (close: () => void) => ReactNode
@@ -64,7 +65,7 @@ export function Menu({ label, trigger, align = 'start', className = '', children
     >
       <button ref={button} className="menu-button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
         {trigger}
-        <ChevronDown className="chevron" aria-hidden="true" />
+        {chevron && <ChevronDown className="chevron" aria-hidden="true" />}
       </button>
       <div className="menu-panel" data-open={open} data-align={align} inert={!open}>
         {children(() => setOpen(false))}

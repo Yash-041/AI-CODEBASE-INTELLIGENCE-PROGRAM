@@ -3,7 +3,7 @@ import {
 } from 'lucide-react'
 import { Fragment } from 'react'
 import type { Analysis, MapNode } from './api'
-import { count, isOutside, kindText, plural } from './format'
+import { count, isOutside, kindText, plural, purposeOf } from './format'
 
 const PATHS = {
   frontend: 'M2 3.5h12v9H2zM2 6.5h12M4 5h.01M6 5h.01',
@@ -44,6 +44,7 @@ export function BoxFace({ node, small }: { node: MapNode; small: boolean }) {
       <BoxIcon node={node} />
       <div className="box-text">
         <strong>{words.map((part, i) => <Fragment key={i}>{part}<wbr /></Fragment>)}</strong>
+        {!small && purposeOf(node) && <span className="purpose-line">{purposeOf(node)}</span>}
         {small && node.kind === 'file' ? null : (
           <span className={small ? 'count' : ''}>
             {node.kind === 'file' || isOutside(node)

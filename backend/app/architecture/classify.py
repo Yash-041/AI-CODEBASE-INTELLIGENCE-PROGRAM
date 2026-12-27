@@ -82,16 +82,17 @@ SERVICES = {
         ("service", "Firebase", "firebase firebase-admin firebase_admin"),
         ("service", "AWS", "boto3 aioboto3 aws-sdk"),
         ("service", "Stripe", "stripe @stripe/stripe-js"),
-        ("service", "OpenAI", "openai"),
+        ("service", "OpenAI", "openai langchain_openai langchain-openai"),
         ("service", "Anthropic", "anthropic @anthropic-ai/sdk"),
         ("service", "Google Gemini", "google-generativeai google-genai @google/genai "
                                      "@google/generative-ai"),
-        ("service", "Groq", "groq groq-sdk"),
+        ("service", "Groq", "groq groq-sdk langchain_groq langchain-groq"),
         ("service", "Sentry", "sentry-sdk sentry_sdk @sentry/node @sentry/react @sentry/browser "
                               "@sentry/nextjs"),
         ("service", "Twilio", "twilio"),
         ("service", "SendGrid", "sendgrid @sendgrid/mail"),
         ("service", "Resend", "resend"),
+        ("service", "Email server", "smtplib aiosmtplib nodemailer fastapi_mail fastapi-mail"),
         ("service", "Cloudinary", "cloudinary"),
         ("service", "MinIO", "minio"),
     )
@@ -109,6 +110,10 @@ INFRASTRUCTURE_PATH = re.compile(
     r"cloudbuild\.ya?ml|serverless\.ya?ml|\.gitlab-ci\.yml|chart\.ya?ml)$"
     r"|(^|/)(\.github/workflows|\.circleci|k8s|kubernetes|helm|terraform|ansible)/[^/].*"
     r"\.(ya?ml|tf|json|tpl)$|\.tf$",
+    re.IGNORECASE,
+)
+DATA_PATH = re.compile(
+    r"(^|/)(models?|entities|db|database|repositor(y|ies)|crud|dao|stores?|persistence)(/|\.\w+$)",
     re.IGNORECASE,
 )
 MIGRATION_PATH = re.compile(r"(^|/)(migrations|alembic)/.*\.(py|sql|[jt]s)$", re.IGNORECASE)
@@ -289,6 +294,9 @@ def classify(file: FileInfo, app: App | None) -> tuple[str, float, Signal | None
     if signal := _first(file, SERVER_PACKAGES):
         return "backend", 0.85, signal
     if signal := _first(file, DATA_PACKAGES):
+        # In a server, code that only uses the database is logic; the data layer describes it.
+        if app and app.layer == "backend" and not DATA_PATH.search(file.path):
+            return "backend", 0.6, signal
         return "data", 0.6, signal
     if app and app.layer and file.language in SOURCE_LANGUAGES - {"Shell"}:
         return app.layer, 0.5, Signal("application_uses", app.layer_package)

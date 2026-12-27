@@ -1,0 +1,107 @@
+/* Entrances and answers to a touch. The scale is in index.css, and its last rule turns all of this off for people who
+   ask for less motion. Entrances only animate `from`, so nothing stays hidden where they do not run. */
+
+/* What is on a page comes in from top to bottom */
+.page > *, .start > *, .cascade[data-seen] > * { animation: rise var(--slow) var(--ease) backwards; animation-delay: calc(var(--turn, 0) * 45ms); }
+:is(.page, .start, .cascade) > :nth-child(2) { --turn: 1; }
+:is(.page, .start, .cascade) > :nth-child(3) { --turn: 2; }
+:is(.page, .start, .cascade) > :nth-child(4) { --turn: 3; }
+:is(.page, .start, .cascade) > :nth-child(5) { --turn: 4; }
+:is(.page, .start, .cascade) > :nth-child(6) { --turn: 5; }
+:is(.page, .start, .cascade) > :nth-child(n + 7) { --turn: 6; }
+/* The variable is inherited, so what lies inside starts again from zero */
+:is(.page, .start, .cascade) > :first-child, .cascade { --turn: 0; }
+
+/* Figures and bars, once they are in view */
+.digits > span { display: inline-block; }
+[data-seen] .digits > span { animation: digit-in 500ms var(--ease) backwards; animation-delay: calc(120ms + var(--at) * 35ms); }
+@keyframes digit-in { from { opacity: 0; translate: 0 0.45em; filter: blur(2px); } }
+.ranked[data-seen] i::after { animation: fill 700ms var(--ease) backwards; animation-delay: calc(var(--turn) * 60ms); }
+.split[data-seen] span { animation: fill 700ms var(--ease) backwards; transform-origin: left; }
+.split[data-seen] span:nth-child(2) { animation-delay: 120ms; }
+.split[data-seen] span:nth-child(3) { animation-delay: 240ms; }
+@keyframes fill { from { transform: scaleX(0); } }
+
+/* Start page */
+.hero h1 span { display: inline-block; animation: word-in 600ms var(--ease) backwards; animation-delay: calc(var(--at) * 60ms); }
+@keyframes word-in { from { opacity: 0; translate: 0 0.35em; filter: blur(3px); } }
+.hero-text > :not(h1) { animation: rise 500ms var(--ease) 260ms backwards; }
+.hero-text > form { animation-delay: 340ms; }
+.hero-text > .connect-note { animation-delay: 420ms; }
+
+/* The mark of the current page slides to the next one */
+.sidebar nav { position: relative; }
+.sidebar nav .nav-item[aria-current] { background: none; }
+.nav-mark { position: absolute; top: 0; inset-inline: 0; height: 32px; border-radius: 8px; background: var(--raised); transition: transform var(--fast) var(--ease); }
+.nav-item[aria-current] svg { animation: pop var(--fast) var(--ease); }
+@keyframes pop { from { scale: 0.7; } }
+.shell[data-narrow='false'] :is(.nav-item, .brand a) span { animation: appear var(--fast) ease-in-out; }
+
+/* Panes come from their own side */
+.workbench { overflow-x: clip; }
+:is(.work-body > .inspector, .system-body > aside) { animation: from-right var(--slow) var(--ease); }
+.list-pane { animation: from-left var(--slow) var(--ease); }
+@keyframes from-right { from { opacity: 0; translate: 16px 0; } }
+@keyframes from-left { from { opacity: 0; translate: -16px 0; } }
+.splitter > button svg { transition: translate var(--quick) var(--ease); }
+
+/* Folders and groups unfold */
+details { interpolate-size: allow-keywords; }
+details::details-content { height: 0; overflow-y: clip; transition: height var(--fast) var(--ease), content-visibility var(--fast) allow-discrete; }
+details[open]::details-content { height: auto; }
+details :is(a, button, summary):focus-visible { outline-offset: -2px; }
+.tree .tree { animation: settle var(--fast) var(--ease); }
+@keyframes settle { from { opacity: 0; translate: 0 -4px; } }
+
+/* Code: the lines that a link points at flash once */
+.line.marked { animation: found 1200ms ease-out; }
+@keyframes found { from, 25% { background: color-mix(in srgb, var(--primary) 42%, transparent); } }
+
+/* Impact: it starts at the change and travels outwards */
+.step.tone-source::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 2px var(--accent); pointer-events: none; opacity: 0;
+  animation: ripple 1100ms var(--ease) 200ms 2;
+}
+@keyframes ripple { from { opacity: 0.9; scale: 1; } to { opacity: 0; scale: 1.12 1.5; } }
+.react-flow__edge.curve:not(.tone-uncertain, .bright) .react-flow__edge-path { animation: draw 900ms var(--ease) 160ms backwards; }
+@keyframes draw { from { stroke-dasharray: 0 1600; } to { stroke-dasharray: 1600 0; } }
+.trail li { animation: rise var(--slow) var(--ease) backwards; animation-delay: calc(var(--at) * 90ms); }
+.trail li::before { transform-origin: top; animation: grow var(--slow) var(--ease) backwards; animation-delay: calc(var(--at) * 90ms + 90ms); }
+@keyframes grow { from { transform: scaleY(0); } }
+
+/* Assistant */
+.turn, .flow-thread article { animation: rise var(--slow) var(--ease); }
+.round svg { animation: pop var(--quick) var(--ease); }
+
+/* A running scan */
+.scan-steps li:not(:last-child)::after { content: ''; position: absolute; left: 9px; top: 22px; bottom: 2px; width: 1px; background: var(--good); transform: scaleY(0); transform-origin: top; transition: transform 500ms var(--ease); }
+.scan-steps li[data-state='done']::after { transform: none; }
+.scan-mark svg path { stroke-dasharray: 24; animation: tick 350ms var(--ease) 80ms backwards; }
+@keyframes tick { from { stroke-dashoffset: 24; } }
+[data-state='now'] .scan-mark { position: relative; }
+[data-state='now'] .scan-mark::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); animation: ping 1600ms var(--ease) infinite; }
+@keyframes ping { from { opacity: 0.7; } to { opacity: 0; scale: 1.8; } }
+
+/* A new theme spreads from the button that chose it */
+:root:active-view-transition * { transition: none !important; } /* the new picture shows its final colours at once */
+::view-transition-old(root) { animation: none; }
+::view-transition-new(root) { animation: spread 500ms var(--ease); mix-blend-mode: normal; }
+@keyframes spread { from { clip-path: circle(0 at var(--from-x) var(--from-y)); } to { clip-path: circle(150vmax at var(--from-x) var(--from-y)); } }
+
+/* Under the pointer */
+.lucide-arrow-right, .lucide-arrow-up-right { transition: translate var(--hover-out) var(--ease); }
+.lucide-rotate-cw { transition: rotate var(--slow) var(--ease); }
+.features a { transition: border-color var(--hover-out) ease, translate var(--hover-out) var(--ease); }
+.repos li::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); transform: scaleY(0); transition: transform var(--hover-out) var(--ease); }
+.choices :is(button, a) { transition: background-color var(--hover-out) ease; }
+@media (hover: hover) {
+  :is(a, button):hover > .lucide-arrow-right, .features a:hover .lucide-arrow-right { translate: 3px 0; }
+  :is(a, button):hover > .lucide-arrow-up-right { translate: 2px -2px; }
+  .button:hover > .lucide-rotate-cw { rotate: 90deg; }
+  .features a:hover { translate: 0 -2px; }
+  .repos li:hover::before { transform: none; }
+  .splitter > button:hover svg:is(.lucide-chevron-right) { translate: 2px 0; }
+  .splitter > button:hover svg:is(.lucide-chevron-left) { translate: -2px 0; }
+  :is(.brand a, .landing-name):hover .mark path { stroke-dasharray: 40; animation: tick-mark 700ms var(--ease); }
+}
+@keyframes tick-mark { from { stroke-dashoffset: 40; } }

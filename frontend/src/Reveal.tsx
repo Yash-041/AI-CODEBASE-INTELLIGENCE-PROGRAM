@@ -2,10 +2,9 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import './vendor/ui-generation.css'
 
 /** Draws the picture dot by dot the first time it appears. */
-export function Reveal({ play = true, children }: { play?: boolean; children: ReactNode }) {
+export function Reveal({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!play) return
     let stop = () => {}
     let gone = false
     const start = async () => {
@@ -25,6 +24,6 @@ export function Reveal({ play = true, children }: { play?: boolean; children: Re
       watch.disconnect()
       stop()
     }
-  }, [play])
+  }, [])
   return <div ref={box}>{children}</div>
 }

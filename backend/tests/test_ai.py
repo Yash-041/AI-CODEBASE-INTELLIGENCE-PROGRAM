@@ -7,7 +7,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import func, select
 
-from app.ai.evidence import _stem, _terms, _written_names
+from app.ai.evidence import _stem, _terms, _written_names, language
 from app.api.ai import client_for_ai
 from app.config import get_settings
 from app.main import app
@@ -117,6 +117,14 @@ def test_words():
     assert _stem("sent") == "send" and _stem("configured") == "configur"
     assert _written_names("who calls send_email() in app/mail.py?") == ["send_email", "app/mail.py"]
     assert set(_terms("How does the login work?")) >= {"login", "auth"}
+
+
+def test_language():
+    assert "Hinglish" in language("chat ka process batao kese ho rha hn")
+    assert "Hinglish" in language("login kaise hota hai")
+    assert "Hindi" in language("लॉगिन कैसे होता है")
+    assert language("How does the login process work for me?") == "the language of the question"
+    assert set(_terms("chat ka process batao kese ho rha hn")) == {"chat"}
 
 
 def test_answer_with_sources(api, model, run):
@@ -253,3 +261,236 @@ def test_without_a_key(api, run):
     assert api.get("/api/v1/ai").json()["enabled"] is False
     response = ask(api, run, "How are emails sent?")
     assert (response.status_code, response.json()["error"]["code"]) == (503, "ai_not_configured")
+
+
+FLOW = {
+    "web/api.ts": """
+        export function sendMail(address: string) {
+          return fetch("/mails", { method: "POST", body: address })
+        }
+    """,
+    "web/MailForm.tsx": """
+        import { sendMail } from "./api"
+        export function MailForm() {
+          return <button onClick={() => sendMail("a")}>Send</button>
+        }
+    """,
+    "app/routes.py": """
+        from fastapi import APIRouter
+        from app.store import save_row
+
+        router = APIRouter()
+
+        @router.post("/mails")
+        def create_mail(address: str):
+            save_row(address)
+    """,
+    "app/store.py": """
+        def save_row(value):
+            print(value)
+    """,
+}
+
+
+def test_walkthrough(api, model, db, build):  # noqa: F811
+    run = build(files=FLOW)
+    url = f"/api/v1/analyses/{run['id']}/walkthrough"
+
+    def number(title):
+        """The evidence is numbered by the prompt, so look the code up in it."""
+        lines = model.prompt.splitlines()
+        return int(next(x for x in lines if f"] {title} [" in x)[1:].split("]")[0])
+
+    nothing = {
+        "found": False,
+        "places": [],
+        "flow_title": "",
+        "summary": "",
+        "steps": [],
+        "caveats": [],
+        "next_questions": [],
+    }
+    model.content = nothing
+    # The question names the page; the route and what it calls are found through the links.
+    api.post(url, json={"question": "mail form kaise kaam karta hai"})
+    for title in ("sendMail", "create_mail", "save_row"):
+        number(title)
+
+    def step(title, text, name, first, last, place="server"):
+        source = {"evidence": number(name), "first_line": first, "last_line": last}
+        return {
+            "title": title, "call": f"{name}()", "receives": "Address", "returns": "`nothing`",
+            "text": text,
+            "place": place, "sources": [source],
+        }  # fmt: skip
+
+    model.content = {
+        **nothing,
+        "found": True,
+        "flow_title": "Sending a mail",
+        "steps": [
+            step(
+                "Send the address", "`sendMail` posts it (evidence 1, lines 1-3).", "sendMail", 1, 3
+            ),
+            step("Receive it", "`create_mail` takes it.", "create_mail", 7, 8),
+            step("Invented", "`launch_rocket` starts.", "create_mail", 7, 8),
+            step("Keep it", "`save_row` prints it.", "save_row", 1, 2, "database"),
+        ],
+    }
+    body = api.post(url, json={"question": "How does the mail form work?"}).json()
+    assert [s["name"] for s in body["steps"]] == ["sendMail", "create_mail", "save_row"]
+    assert (body["found"], body["dropped"]) == (True, 1)
+    first = body["steps"][0]
+    assert (first["text"], first["call"]) == ("`sendMail` posts it.", "sendMail()")
+    assert first["returns"] == "nothing"
+    first, second, third = (s["link"] for s in body["steps"])
+    assert first is None
+    assert second == {"step": 0, "verb": "sends a request to", "back": False, "certain": True}
+    assert (third["step"], third["verb"], third["certain"]) == (1, "calls", True)
+    assert body["steps"][1]["layer"] == "backend"
+    assert [s["place"] for s in body["steps"]] == ["server", "server", "database"]
+
+    assert not api.post(url, json={"question": "What is the weather?"}).json()["found"]
+
+
+def test_question_about_a_flow(api, model, db, build):  # noqa: F811
+    run = build(files=FLOW)
+    url = f"/api/v1/analyses/{run['id']}/walkthrough/questions"
+    save, create = (db.get(Node, node(db, name)) for name in ("save_row", "create_mail"))
+    steps = [
+        {"file_id": str(n.file_id), "start": n.start_line, "end": n.end_line}
+        for n in (create, save)
+    ]
+    model.content = reply(claim("`save_row` prints it (line 2).", (1, 1, 2)))
+    body = {"question": "ye step kyu chahiye?", "steps": steps, "at": 1}
+    answer = api.post(url, json=body).json()
+    # The step on show comes first, and the answer cites its lines.
+    assert "[1] Step 2 of the flow, in save_row" in model.prompt
+    assert "Step 1 of the flow, in create_mail" in model.prompt
+    assert "Hinglish" in model.prompt
+    assert answer["found"]
+    told = answer["sections"][0]["claims"][0]
+    assert told["text"] == "`save_row` prints it."
+    assert told["sources"][0]["file_id"] == str(save.file_id)
+
+    # Files that are not in this scan give no evidence, and then nothing is asked.
+    asked = len(model.requests)
+    steps = [{"file_id": run["id"], "start": 1, "end": 2}]
+    assert not api.post(url, json={**body, "steps": steps}).json()["found"]
+    assert len(model.requests) == asked
+
+
+SYSTEM = {
+    "web/package.json": '{"name": "web", "dependencies": {"react": "19"}}',
+    "web/src/App.jsx": """
+        import { load } from "./api";
+        export function App() { return <button onClick={load}>Notes</button>; }
+    """,
+    "web/src/api.js": """
+        export function load() { return fetch("/api/notes"); }
+    """,
+    "server/requirements.txt": "fastapi\npsycopg\n",
+    "server/main.py": """
+        import smtplib
+        from fastapi import FastAPI
+        from store import read_notes
+
+        app = FastAPI()
+
+        @app.get("/api/notes")
+        def list_notes():
+            return read_notes()
+    """,
+    "server/store.py": """
+        import psycopg
+
+        def read_notes():
+            return psycopg.connect("").execute("select 1")
+    """,
+}
+
+
+def test_system(api, model, build):  # noqa: F811
+    run = build(files=SYSTEM)
+    url = f"/api/v1/analyses/{run['id']}/system"
+    found = api.get(url).json()
+    assert model.requests == []  # reading never asks the model
+    assert found["story"] is None
+    key = {p["name"]: p["key"] for p in found["parts"]}
+    assert set(key) == {"Frontend", "Backend", "PostgreSQL", "Email server"}
+    page, server, store = key["Frontend"], key["Backend"], key["PostgreSQL"]
+    links = {(x["source"], x["target"]): x["verb"] for x in found["links"]}
+    assert links[page, server] == "sends requests to"
+    assert links[server, store] == "stores and reads data in"
+    [database] = [p for p in found["parts"] if p["key"] == store]
+    assert database["model"] == "database"
+    assert [f["path"] for f in database["used_in"]] == ["server/store.py"]
+
+    model.content = {
+        "found": True,
+        "purpose": f"People read notes in {page}.",
+        "parts": [
+            {"part": server, "role": "Serves the notes.", "text": f"Reads {store} in `store.py`."},
+            {"part": page, "role": "Page", "text": "Uses `redux_store`."},
+        ],
+        "links": [
+            {"source": page, "target": server, "text": "Asks for the notes."},
+            {"source": store, "target": page, "text": "Made up."},
+        ],
+        "features": [{"title": "Read notes", "text": "Shows them.", "question": "How?"}],
+        "caveats": [],
+    }
+    story = api.post(url).json()["story"]
+    assert "GET /api/notes" in model.prompt
+    assert "server/store.py" in model.prompt
+    assert story["purpose"] == "People read notes in Frontend."
+    [part] = story["parts"]  # the other one names code that is not there
+    assert (part["role"], part["text"]) == ("Serves the notes", "Reads PostgreSQL in `store.py`.")
+    assert [f["path"] for f in part["files"]] == ["server/store.py"]
+    assert story["dropped"] == 1
+    assert [x["text"] for x in story["links"]] == ["Asks for the notes."]
+    assert story["features"][0]["question"] == "How?"
+    # It is kept, so opening the page again shows it without another request.
+    assert api.get(url).json()["story"] == story
+    assert len(model.requests) == 1
+
+
+def test_system_without_a_visible_request(api, build):  # noqa: F811
+    """A page whose requests cannot be read is still linked to the server, as a guess."""
+    run = build(files={**SYSTEM, "web/src/api.js": "export const load = (send) => send();"})
+    found = api.get(f"/api/v1/analyses/{run['id']}/system").json()
+    key = {p["name"]: p["key"] for p in found["parts"]}
+    [link] = [x for x in found["links"] if x["source"] == key["Frontend"]]
+    assert (link["target"], link["certain"]) == (key["Backend"], False)
+
+
+def test_question_about_the_map(api, model, build):  # noqa: F811
+    run = build(files=SYSTEM)
+    base = f"/api/v1/analyses/{run['id']}/architecture"
+    nodes = api.get(f"{base}?open=").json()["nodes"]  # all closed
+    [database] = [n for n in nodes if n["kind"] == "database"]
+    [server] = [n for n in nodes if n["path"] == "server"]
+
+    model.content = {
+        **reply(claim("box1 (PostgreSQL) is asked by Server (server).", (1, 0, 0))),
+        "boxes": ["box2", "postgresql", "box2", "nothing"],  # some models write the name
+    }
+    ask = {"question": "ye kya karta hai?", "open": [], "picked": [database["id"], "not a box"]}
+    answer = api.post(f"{base}/questions", json=ask).json()
+    # The chosen box comes first, then its neighbours; the arrows between them are told.
+    assert "[1] FACT: box1 is PostgreSQL, a database that runs outside" in model.prompt
+    assert "connects to (" in model.prompt and "server/store.py, line 1]" in model.prompt
+    assert "They have chosen the box PostgreSQL." in model.prompt
+    assert "Hinglish" in model.prompt
+    assert answer["sections"][0]["claims"][0]["text"] == "PostgreSQL is asked by Server."
+    assert "box" not in answer["sections"][0]["claims"][0]["sources"][0]["title"]
+    assert [b["id"] for b in answer["boxes"]] == [server["id"], database["id"]]
+
+    # An arrow brings the code behind it. What is open on screen decides about the boxes.
+    model.content = {**reply(claim("Made up `redux_store`.", (1, 0, 0))), "boxes": ["box1"]}
+    ends = [next(n["id"] for n in nodes if n["path"] == "web"), server["id"]]
+    ask = {"question": "Why this arrow?", "picked": ends, "open": []}
+    answer = api.post(f"{base}/questions", json=ask).json()
+    assert "the arrow from web to server" in model.prompt
+    assert "Code behind the arrow [web/src/api.js" in model.prompt
+    assert (answer["found"], answer["boxes"], answer["dropped"]) == (False, [], 1)

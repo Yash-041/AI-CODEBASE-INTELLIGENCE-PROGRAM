@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Code, X } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AiExplanation } from './Ai'
 import type { Analysis, GraphNode, Impact, ImpactNode, Repository } from './api'
@@ -9,9 +9,12 @@ import { certainty, count, fileName, lineLink, plural, unresolvedReason, VERBS }
 import { KindIcon } from './icons'
 import { impactSummary, toneOf, trail } from './impact'
 import ImpactGraph from './ImpactGraph'
+import { seen } from './motion'
 import { NeedsScan } from './NeedsScan'
 import { Failure, Skeleton, Tabs } from './ui'
 import { impactQuery, outgoingQuery, symbolQuery, useKeyFiles } from './workspace'
+import { Splitter } from './Splitter'
+import { usePane } from './usePane'
 
 const CROWDED = 60 // places; above this, files are easier to read
 
@@ -65,7 +68,7 @@ function Start({ run, repo, onChoose }: { run: Analysis; repo: Repository; onCho
       {files.length > 0 && (
         <>
           <h2>The most connected files</h2>
-          <ul className="choices">
+          <ul className="choices cascade" ref={seen}>
             {files.map((f) => (
               <li key={f.file_id}>
                 <button onClick={() => onChoose(f.file_id)}>
@@ -90,6 +93,7 @@ function Result({ impact, depth, picked, onDepth, onPick, onChoose }: {
   onPick: (id: string | null) => void
   onChoose: (id: string) => void
 }) {
+  const panel = usePane('impact-explanation', 'right')
   const [tests, setTests] = useState(true)
   const [possible, setPossible] = useState(true)
   const [view, setView] = useState<'places' | 'files'>(impact.nodes.length > CROWDED ? 'files' : 'places')
@@ -99,7 +103,7 @@ function Result({ impact, depth, picked, onDepth, onPick, onChoose }: {
   )
   const node = impact.nodes.find((n) => n.id === picked) ?? impact.nodes.find((n) => n.file_id === picked)
   return (
-    <div className="work-body">
+    <div className="work-body" {...panel.frame}>
       <section className="stage" aria-label="Impact graph">
         <div className="toolbar">
           <Tabs
@@ -123,6 +127,7 @@ function Result({ impact, depth, picked, onDepth, onPick, onChoose }: {
           <li className="tone-uncertain"><i />Possible, not certain</li>
         </ul>
       </section>
+      <Splitter pane={panel} label="the explanation" />
       <aside className="inspector" aria-label="Explanation">
         {node ? (
           <Place impact={impact} node={node} onClose={() => onPick(null)} onChoose={onChoose} />
@@ -241,9 +246,9 @@ function Place({ impact, node, onClose, onChoose }: {
       {detail.data?.docstring && <p>{detail.data.docstring}</p>}
       <h3>Why it is affected</h3>
       <ol className="trail">
-        <li className="tone-source"><span className="far">0</span><span>You change <span className="mono">{impact.node.name}</span></span></li>
+        <li className="tone-source" style={{ '--at': 0 } as CSSProperties}><span className="far">0</span><span>You change <span className="mono">{impact.node.name}</span></span></li>
         {way.map((n, i) => (
-          <li key={n.id} className={`tone-${toneOf(n)}`}>
+          <li key={n.id} className={`tone-${toneOf(n)}`} style={{ '--at': Math.min(i + 1, 8) } as CSSProperties}>
             <span className="far num">{n.distance}</span>
             <span>
               <span className="mono">{n.kind === 'file' ? fileName(n.name) : n.name}</span> {VERBS[n.type] ?? 'uses'}{' '}

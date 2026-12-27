@@ -8,7 +8,7 @@ import { BusyButton, Failure } from './ui'
 import { aiQuery } from './workspace'
 
 /** What the model wrote, each statement with the lines that it rests on. */
-export function AiText({ answer, stream = false }: { answer: AiAnswer; stream?: boolean }) {
+export function AiText({ answer, stream = false, note = true }: { answer: AiAnswer; stream?: boolean; note?: boolean }) {
   return (
     <div className="ai-text">
       {answer.sections.map((section, i) => (
@@ -36,10 +36,10 @@ export function AiText({ answer, stream = false }: { answer: AiAnswer; stream?: 
           <ul className="notes">{answer.caveats.map((c, i) => <li key={i}><Pieces line={pieces(c)} /></li>)}</ul>
         </section>
       )}
-      <p className="muted ai-note">
+      {note && <p className="muted ai-note">
         Written by {answer.model}. Every link leads to a line it was shown, but it can still misread code.
         {answer.dropped > 0 && ` ${plural(answer.dropped, 'statement')} without support in the code ${answer.dropped === 1 ? 'was' : 'were'} left out.`}
-      </p>
+      </p>}
     </div>
   )
 }

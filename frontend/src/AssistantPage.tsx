@@ -4,14 +4,18 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AiText } from './Ai'
 import { api, type AiAnswer, type Analysis, type Repository } from './api'
+import { aiPlain } from './threads'
 import { ask, suggestions, type Block } from './ask'
-import type { Token } from './highlight'
 import { lineLink, sourceLink } from './format'
+import { seen } from './motion'
 import { NeedsScan } from './NeedsScan'
 import { Pieces, type Line } from './Rich'
+import { Snippet } from './Snippet'
 import { CopyButton } from './ui'
 import LatticeLoader from './vendor/LatticeLoader'
 import { aiQuery } from './workspace'
+import { Splitter } from './Splitter'
+import { usePane } from './usePane'
 
 const EXAMPLES = [
   'Explain the authentication architecture',
@@ -105,11 +109,12 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
     if (last) end.current?.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [last])
 
+  const panel = usePane('assistant-evidence', 'right')
   const shown = turns.find((t) => t.id === picked) ?? last
   return (
     <div className="workbench">
       <title>Assistant</title>
-      <div className="work-body">
+      <div className="work-body" {...panel.frame}>
         <section className="stage chat" aria-label="Conversation">
           {turns.length > 0 && <h1 className="sr-only">Assistant</h1>}
           <div className="chat-scroll">
@@ -121,7 +126,7 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
                     ? 'The AI answers from the code that fits your question, and every statement links to its lines.'
                     : 'Answers are looked up in the scan: names, calls, imports and routes, each with its line.'}
                 </p>
-                <ul className="choices">
+                <ul className="choices cascade" ref={seen}>
                   {[...(ideas.data ?? []), ...EXAMPLES].map((q) => (
                     <li key={q}><button onClick={() => send(q)}><span>{q}</span><ArrowUpRight aria-hidden="true" /></button></li>
                   ))}
@@ -180,14 +185,12 @@ function Chat({ run, repo, to }: { run: Analysis; repo: Repository; to: (section
             </div>
           )}
         </section>
+        <Splitter pane={panel} label="the evidence" />
         <aside className="inspector" aria-label="Evidence"><Sources turn={shown} /></aside>
       </div>
     </div>
   )
 }
-
-const aiPlain = (answer: AiAnswer) =>
-  answer.sections.flatMap((s) => s.claims).map((c) => `- ${c.text}`).join('\n')
 
 const plain = (blocks: Block[]) =>
   blocks.map((b) => {
@@ -241,35 +244,6 @@ function BlockView({ block, stream }: { block: Block; stream: boolean }) {
   return <Snippet block={block} />
 }
 
-function Snippet({ block }: { block: Extract<Block, { type: 'code' }> }) {
-  const [colors, setColors] = useState<Token[][] | null>(null)
-  const code = block.lines.join('\n')
-  useEffect(() => {
-    let current = true
-    if (block.language)
-      import('./highlight').then(({ highlight }) => current && setColors(highlight(code, block.language!)), () => {}) // plain text is fine
-    return () => {
-      current = false
-    }
-  }, [code, block.language])
-  return (
-    <figure className="snippet fresh">
-      <figcaption>
-        <Link className="mono" to={lineLink(block.fileId, block.start, block.start + block.lines.length - 1)}>{block.path}:{block.start}</Link>
-        <CopyButton text={code} label="Copy the code" />
-      </figcaption>
-      <div className="source small">
-        {block.lines.map((line, i) => (
-          <div key={i} className="line">
-            <span className="line-number">{block.start + i}</span>
-            <code>{line === '' ? ' ' : (colors?.[i]?.map((t, k) => <span key={k} className={t.look}>{t.text}</span>) ?? line)}</code>
-          </div>
-        ))}
-      </div>
-    </figure>
-  )
-}
-
 /** Every piece of code that an answer rests on. */
 function Sources({ turn }: { turn?: Turn }) {
   const lines = turn?.blocks.flatMap((b) => (b.type === 'text' ? [b.line] : b.type === 'list' ? b.items : [])) ?? []
@@ -283,7 +257,7 @@ function Sources({ turn }: { turn?: Turn }) {
       {links.size === 0
         ? <p className="muted">The code that an answer rests on is listed here, so you can check it.</p>
         : (
-          <ul className="evidence fresh" key={turn!.id}>
+          <ul className="evidence cascade" ref={seen} key={turn!.id}>
             {[...links].map(([to, code]) => (
               <li key={to}><Link className="place" to={to}><FileCode aria-hidden="true" /><span className="mono">{code}</span>
                 <span className="muted">{to.includes('#') ? to.split('#L')[1].replace('-', '–') : ''}</span></Link></li>
